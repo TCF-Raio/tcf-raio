@@ -1,0 +1,48 @@
+TCF Raio — Windows 11 x64 EXPERIMENTAL
+
+Antes de extrair, abra Propriedades do ZIP no Windows e marque Desbloquear
+(se disponível); aplique e extraia o ZIP inteiro. O instalar.ps1 ainda não
+pode executar seu próprio Unblock-File se o Windows impedir sua abertura.
+No PowerShell, na pasta extraída, execute:
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\instalar.ps1
+O Bypass vale somente para esse processo de instalação. Não muda a política do
+Windows. Rode sem "Executar como administrador": instalador e agente recusam
+um token elevado. Não altera Defender ou UAC. O agente abre o
+navegador para vincular; depois conecte o app no ChatGPT pelo painel.
+
+Instala em %LOCALAPPDATA%\TCF Raio\programa. A chave fica em estado, com ACL
+somente do SID deste usuário (DACL exclusiva, herança removida). O agente
+confere e, se necessário, corrige essa DACL antes de ler a chave a cada partida.
+Não há DPAPI neste experimental: acesso como seu usuário alcança a chave.
+
+O arquivo programa\experimental-windows libera arquivos e terminal. Sem ele,
+reinicie o agente: nenhuma ferramenta é liberada. Não é uma variável de ambiente.
+O terminal usa PowerShell 5.1 com Bypass apenas no processo do comando; para CMD use cmd /c ... dentro dele. A lista de
+proteção evita acidentes; não é sandbox.
+
+O início automático usa HKCU\Software\Microsoft\Windows\CurrentVersion\Run.
+O lançador VBS usa WScript.Shell.Run(..., 0): Node fica sem janela de console,
+sem ExecutionPolicy Bypass. Se a organização bloquear Windows Script Host,
+a abertura automática pode não funcionar. Há prevenção de duplicação por WMI;
+ela não substitui mutex atômico, nem há supervisor que reinicie após uma queda.
+O componente de navegador vai incluído em programa\navegador. Para o ChatGPT
+usar o Chrome, o Edge ou o Brave em abas do grupo "TCF Raio", instale a extensão
+TCF Raio Navegador (pelo botão na aba Navegador de "TCF Raio - Configuracoes" ou
+em https://tcfraio.com.br/navegador.html#instalar), confira o código de 6 dígitos
+na primeira vez e clique em Permitir. Com a extensão instalada e o Navegador
+ligado nas permissões, o botão "Configurar automaticamente" (aba "Conectar ao
+ChatGPT" das Configurações) preenche o plugin do TCF Raio no ChatGPT para você
+confirmar.
+
+O navegador do TCF Raio usa Chromium, de código aberto, baixado do repositório oficial do Chromium, conferido por SHA256 e removido na desinstalação.
+
+Desinstalar (mesmo usuário):
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\TCF Raio\desinstalar.ps1"
+Exige o manifesto programa\instalacao-tcf-raio.json da instalação e recusa
+links/junções antes de remover o agente, início automático, atalhos e a pasta
+inteira, inclusive a chave. Uma pasta homônima sem manifesto é preservada.
+Esse Bypass também vale só para a execução do desinstalador. Para apagar o vínculo
+no servidor, use também Revogar aparelho no painel.
+
+Pacote sem assinatura Authenticode/MSIX. VM Windows real precisa validar vínculo,
+SID/ACL, PowerShell, tarefas de arquivo, reinício, revogação e desinstalação.

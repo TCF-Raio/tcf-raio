@@ -1,0 +1,156 @@
+// Perfil do navegador do TCF Raio: quando a extensão que vai junto do programa muda, o Chromium
+// continua rodando o código ANTIGO dela, guardado no perfil (o service worker de uma extensão
+// carregada da pasta só é relido quando a extensão é recarregada à mão). Visto em Windows real
+// (29/11/2026): versão nova no disco, código velho em execução, e a aba do Permitir não abria.
+// Aqui, antes de abrir o navegador, o cache de service workers do perfil é apagado sempre que a
+// versão da extensão mudou. Só cache: login, cookies e histórico ficam.
+import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync, cpSync, mkdtempSync } from "node:fs";
+import { createPublicKey, randomUUID } from "node:crypto";
+import { dirname, resolve, join } from "node:path";
+
+const MARCA = "tcf-extensao-versao.txt";
+
+export function renovarExtensaoNoPerfil({ extensao, perfil, ler = readFileSync, apagar = rmSync, gravar = writeFileSync, criarPasta = mkdirSync, lstat = lstatSync }) {
+  let versao;
+  try {
+    versao = String(JSON.parse(ler(join(extensao, "manifest.json"), "utf8")).version ?? "");
+  } catch {
+    return false;
+  }
+  if (!/^[0-9.]{1,40}$/.test(versao)) return false;
+  let anterior = null;
+  try {
+    anterior = String(ler(join(perfil, MARCA), "utf8")).trim();
+  } catch {}
+  if (anterior === versao) return false;
+  // O perfil, a pasta Default e a pasta de service workers têm de ser pastas de verdade: se
+  // qualquer uma for um link (ou junção), nada é apagado — a limpeza nunca sai do perfil.
+  for (const pasta of [perfil, join(perfil, "Default"), join(perfil, "Default", "Service Worker")]) {
+    try {
+      const info = lstat(pasta);
+      if (info.isSymbolicLink() || !info.isDirectory()) return false;
+    } catch (error) {
+      if (error?.code !== "ENOENT") return false;
+    }
+  }
+  try {
+    // Com o navegador aberto os arquivos estão em uso: a limpeza falha, a marca não é gravada e a
+    // próxima abertura tenta de novo.
+    apagar(join(perfil, "Default", "Service Worker"), { recursive: true, force: true });
+    criarPasta(perfil, { recursive: true });
+    gravar(join(perfil, MARCA), versao + "\n", { mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A chave pública vem do daemon pelo canal do programa, nunca do arquivo de identidade.
+ * Quem escreve nesta pasta já pode trocar o código da extensão: não há fronteira nova.
+ * O Chrome pessoal (loja) continua protegido pelo Permitir, pois sua pasta não é nossa.
+ */
+export function gravarProgramaNaExtensao({ extensao, publicKey, abertura, verificarReparse = () => {} }) {
+  if (typeof publicKey !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(publicKey)) throw Error("Chave pública do navegador inválida.");
+  const der = Buffer.from(publicKey, "base64");
+  const chave = createPublicKey({ key: der, format: "der", type: "spki" });
+  if (der.toString("base64") !== publicKey || chave.asymmetricKeyType !== "ec" || chave.asymmetricKeyDetails?.namedCurve !== "prime256v1")
+    throw Error("Chave pública do navegador inválida.");
+  if (typeof abertura !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(abertura)) throw Error("Número de abertura do navegador inválido.");
+  const pasta = resolve(extensao), destino = join(pasta, "tcf-programa.json");
+  const conferir = () => {
+    // Examina também os pais: um destino comum dentro de uma junção ainda sairia da pasta.
+    for (let atual = pasta;; atual = dirname(atual)) {
+      const info = lstatSync(atual);
+      if (info.isSymbolicLink() || !info.isDirectory()) throw Error("A pasta da extensão não pode ser um link.");
+      if (dirname(atual) === atual) break;
+    }
+    try {
+      const info = lstatSync(destino);
+      if (info.isSymbolicLink() || !info.isFile() || info.nlink !== 1) throw Error("O arquivo do navegador não pode ser um link.");
+    } catch (error) { if (error?.code !== "ENOENT") throw error; }
+    // Permite uma conferência adicional do chamador antes da troca atômica.
+    verificarReparse(destino);
+  };
+  conferir();
+  const temporario = join(pasta, `.tcf-programa-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temporario, JSON.stringify({ publicKey, abertura }) + "\n", { flag: "wx", mode: 0o600 });
+    conferir();
+    renameSync(temporario, destino);
+  } finally { rmSync(temporario, { force: true }); }
+}
+
+/** Recurso efêmero independente do arquivo antigo, cujo formato permanece com duas chaves. */
+export function gravarConfiguracaoNaExtensao({ extensao, publicKey, taskId, nonce, connectionId, browserId, tcfOrigin, expiresAt }) {
+  const chave = createPublicKey({ key: Buffer.from(publicKey, "base64"), format: "der", type: "spki" });
+  if (chave.asymmetricKeyType !== "ec" || chave.asymmetricKeyDetails?.namedCurve !== "prime256v1" ||
+      chave.export({ format: "der", type: "spki" }).toString("base64") !== publicKey)
+    throw Error("Chave pública do navegador inválida.");
+  if (![taskId, connectionId, browserId].every(v => typeof v === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(v)) ||
+      typeof nonce !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(nonce) ||
+      !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now() || expiresAt > Date.now() + 900_000)
+    throw Error("Tarefa de configuração inválida.");
+  const origem = new URL(tcfOrigin);
+  if (origem.protocol !== "https:" || origem.origin !== tcfOrigin || origem.username || origem.password || origem.hostname.includes("*"))
+    throw Error("Origem da configuração inválida.");
+  const pasta = resolve(extensao), destino = join(pasta, "tcf-configuracao.json");
+  const conferir = () => {
+    for (let atual = pasta;; atual = dirname(atual)) {
+      const info = lstatSync(atual);
+      if (info.isSymbolicLink() || !info.isDirectory()) throw Error("A pasta da extensão não pode ser um link.");
+      if (dirname(atual) === atual) break;
+    }
+    try {
+      const info = lstatSync(destino);
+      if (info.isSymbolicLink() || !info.isFile() || info.nlink !== 1) throw Error("O arquivo da tarefa não pode ser um link.");
+    } catch (erro) { if (erro?.code !== "ENOENT") throw erro; }
+  };
+  conferir();
+  const temporario = join(pasta, `.tcf-configuracao-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temporario, JSON.stringify({ publicKey, taskId, nonce, connectionId, browserId, tcfOrigin, expiresAt }) + "\n", { flag: "wx", mode: 0o600 });
+    conferir();
+    renameSync(temporario, destino);
+  } finally { rmSync(temporario, { force: true }); }
+  return () => {
+    conferir();
+    try {
+      if (JSON.parse(readFileSync(destino, "utf8")).taskId === taskId) rmSync(destino);
+    } catch (erro) { if (erro?.code !== "ENOENT") throw erro; }
+  };
+}
+
+/** No Linux a instalação é só de leitura; o Chromium carrega esta cópia do programa. */
+export function copiarExtensaoParaPerfil({ extensao, perfil }) {
+  const conferirPasta = (pasta, podeFaltar = false) => {
+    for (let atual = resolve(pasta);; atual = dirname(atual)) {
+      try {
+        const info = lstatSync(atual);
+        if (info.isSymbolicLink() || !info.isDirectory()) throw Error("A pasta do navegador não pode ser um link.");
+      } catch (error) { if (!podeFaltar || error?.code !== "ENOENT") throw error; }
+      if (dirname(atual) === atual) break;
+    }
+  };
+  conferirPasta(extensao);
+  conferirPasta(perfil, true);
+  mkdirSync(perfil, { recursive: true, mode: 0o700 });
+  const destino = join(perfil, "tcf-extensao");
+  conferirPasta(destino, true);
+  const montagem = mkdtempSync(join(perfil, ".tcf-extensao-"));
+  const nova = join(montagem, "nova"), anterior = join(montagem, "anterior");
+  let guardou = false;
+  try {
+    cpSync(extensao, nova, { recursive: true, filter: (origem) => {
+      const info = lstatSync(origem);
+      if (info.isSymbolicLink() || (!info.isDirectory() && !info.isFile())) throw Error("A extensão não pode conter links.");
+      return origem !== join(extensao, "tcf-programa.json") && origem !== join(extensao, "tcf-configuracao.json");
+    } });
+    conferirPasta(destino, true);
+    try { renameSync(destino, anterior); guardou = true; }
+    catch (error) { if (error?.code !== "ENOENT") throw error; }
+    try { renameSync(nova, destino); }
+    catch (error) { if (guardou) renameSync(anterior, destino); throw error; }
+  } finally { rmSync(montagem, { recursive: true, force: true }); }
+  return destino;
+}
