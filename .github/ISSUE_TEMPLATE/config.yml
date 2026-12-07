@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Preciso de ajuda para instalar ou usar
+    url: https://tcfraio.com.br/suporte.html
+    about: O Suporte responde dúvidas de instalação, conta e assinatura.
+  - name: Achei uma falha de segurança
+    url: https://github.com/TCF-Raio/tcf-raio/blob/main/SECURITY.md
+    about: Não abra issue pública com os detalhes. Veja como avisar em SECURITY.md.
