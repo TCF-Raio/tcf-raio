@@ -193,14 +193,14 @@ index 3529f56..99d8e57 100644
 +  // TCF Raio: chave pública própria (o ID da extensão sai dela)
 +  "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzuzk+tRv7xDWNhtWmZKHzRgk4zfAMBgdpVP71FRxFdgL1Lm8iDG34HbpO6TxeaTSi8GUiNomGxYjgAZjoy5m/2ydc0m89VFpRHiqKLqQGXznIGvGk2lXtVTBqv/yE7FXcGUW6pLPzbzJsTsGthqT8b8IjvtvnKgYEjPP2lxkPQP9xYeuqiyLumcWK+rZR8i3ieafQJo+DFFzESb3Nuct+w5/N6eMw9akU/G8CtmhovPBQr53GmIgfgYhlt+PDi3sagmvPEV1GrrR/ruzs/r7AHGUE1GCyas9DiG+3WRPGxOtH2JnfQdNXeC+UOvauoJlS2is8Wzh6J33phbi4NLmjQIDAQAB";
 diff --git a/apps/extension/package.json b/apps/extension/package.json
-index ba0b99c..f588c7e 100644
+index ba0b99c..a220666 100644
 --- a/apps/extension/package.json
 +++ b/apps/extension/package.json
 @@ -1,6 +1,6 @@
  {
    "name": "@browsermcp/extension",
 -  "version": "2.2.3",
-+  "version": "2.2.4",
++  "version": "2.2.5",
    "description": "Browser MCP's extension for Chrome and other Chromium browsers, built from source",
    "license": "Apache-2.0",
    "type": "module",

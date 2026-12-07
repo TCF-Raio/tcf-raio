@@ -31,6 +31,7 @@ import {
   RESULTADO_CONECTAR_NAVEGADOR,
   RESULTADO_CONFIGURAR_CHATGPT,
   gravarJsonAtomico,
+  mensagemTesteReuso,
 } from "./configurador.mjs";
 import { PERMISSIONS_FILE, PermissionError, holdPageLock, readPermissions, savePermissions } from "./permissoes.mjs";
 
@@ -221,14 +222,16 @@ export async function servePermissions({
             Object.assign(resposta, camposDoGuia(result));
             if (result.abrirNavegador === true) resposta.abrirNavegador = true;
             if (["conectado", "ja_configurado"].includes(result.estado)) {
-              // Plugin reaproveitado que JÁ estava conectado: não sabemos a que conta do TCF Raio ele
+              // Plugin reaproveitado: não sabemos se a autorização ainda vale nem a que computador
               // está ligado, e uma chamada vinda de outra conversa também chegaria aqui. Nesse ramo o
               // «Pronto» nunca é automático: a pessoa confirma que testou (auditoria de 01/12/2026).
               const reuso = result.estado === "ja_configurado";
               const provado = !reuso && provaDestaTentativa(result.inicio, await lerChamadaConcluida(statePath));
               resposta.estado = provado ? "funcionando" : "aguardando_teste";
               if (reuso) resposta.confirmar = true;
-              resposta.mensagem = provado ? "Pronto, está funcionando" : String(result.mensagem ?? "").startsWith("Conectado. Falta um teste.") ? String(result.mensagem) : "Conectado. Falta um teste. No ChatGPT, envie: «Use o TCF Raio para listar a minha pasta pessoal». Aguarde a resposta ou escolha Fazer isso depois.";
+              if (reuso) resposta.mensagem = String(result.mensagem ?? "").startsWith("O plugin TCF Raio já está na sua conta do ChatGPT.")
+                ? String(result.mensagem) : mensagemTesteReuso();
+              else resposta.mensagem = provado ? "Pronto, está funcionando" : String(result.mensagem ?? "").startsWith("Conectado. Falta um teste.") ? String(result.mensagem) : "Conectado. Falta um teste. No ChatGPT, envie: «Use o TCF Raio para listar a minha pasta pessoal». Aguarde a resposta ou escolha Fazer isso depois.";
             }
           }
           return resposta;
@@ -1290,7 +1293,7 @@ const SCRIPT = `(() => {
     }
     if (res.estado === "aguardando_teste" || res.estado === "funcionando") {
       ppMostrar(2);
-      $("[data-pp-prova-titulo]").textContent = res.estado === "funcionando" ? "Pronto, está funcionando" : "Conectado. Falta um teste";
+      $("[data-pp-prova-titulo]").textContent = res.estado === "funcionando" ? "Pronto, está funcionando" : res.confirmar ? "Falta testar este computador" : "Conectado. Falta um teste";
       $("[data-pp-prova-mensagem]").textContent = res.mensagem;
       $("[data-pp-concluir]").hidden = res.estado !== "funcionando" && !res.confirmar;
       $("[data-pp-concluir]").textContent = res.estado !== "funcionando" && res.confirmar ? "Já testei e funcionou" : "Concluir";

@@ -121,6 +121,10 @@ const conferirInstalados = (nome) =>
 
 const PESSOAIS = "https://chatgpt.com/plugins?directoryTab=personal";
 export const PEDIDO_TESTE = "Use o TCF Raio para listar a minha pasta pessoal";
+
+export function mensagemTesteReuso(pedido = PEDIDO_TESTE, instrucao = "no ChatGPT, envie") {
+  return "O plugin TCF Raio já está na sua conta do ChatGPT. Falta testar este computador: " + instrucao + " «" + pedido + "». Se o ChatGPT pedir «Reconnect», clique nele e em «Continue to TCF Raio». Aguarde a resposta ou escolha Fazer isso depois.";
+}
 // Scripts fixos: nenhum texto da página vira código ou comando.
 async function revelarPessoais() {
   /* Personal fica no fim do diretório novo e pode surgir sob demanda. Rola até a última
@@ -765,6 +769,8 @@ export async function configurarChatGPT({ conexaoAnterior, garantirNavegador, co
       const pedidoTeste = PEDIDO_TESTE.replace(PLUGIN_NOME, nome);
       const teste = await rodar("abrir_teste", `goto https://chatgpt.com/\nwait ${ALVO.pedido} --timeout 45000\nfill ${ALVO.pedido} ${aspas(pedidoTeste)}\ntab list`);
       if (teste.ok) await rodar("mostrar_teste", `tab show ${abaFluxo}`);
+      if (estado === ESTADOS.JA_EXISTE) return { estado, mensagem: mensagemTesteReuso(pedidoTeste,
+        teste.ok ? "na conversa que abriu, aperte Enter para enviar" : "Não consegui preparar o pedido. Abra uma conversa no ChatGPT e envie:"), passos };
       return { estado, mensagem: "Conectado. Falta um teste. " + (teste.ok ? "Na conversa que abriu, aperte Enter para enviar: «" : "Não consegui preparar o pedido. Abra uma conversa no ChatGPT e envie: «") + pedidoTeste + "». Aguarde a resposta ou escolha Fazer isso depois." + (nome !== nomeBase ? " Usei «" + nome + "» porque o nome anterior estava em uso por outro autor ou endereço." : ""), passos };
     };
     // Uma instalação positiva vale; ausência de Conectar nunca vale como sucesso.
