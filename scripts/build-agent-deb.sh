@@ -7,7 +7,7 @@ set -euo pipefail
 umask 022
 repo=$(cd "$(dirname "$0")/.." && pwd)
 outdir=${1:-"$repo/dist"}
-version=0.4.10
+version=0.4.11
 origin=${TCF_DESKTOP_AUTH_ORIGIN:-}
 command -v node >/dev/null || { echo 'Use Linux amd64 com Node 22 e npm ci.' >&2; exit 1; }
 if [[ -z $origin ]] || ! node -e '
@@ -44,18 +44,6 @@ Description: Agente TCF Raio: acesso total do ChatGPT a este computador
  confirmação a cada ação. A revogação é feita no painel do TCF.
 PKG
 echo /etc/xdg/autostart/tcf-raio.desktop >"$stage/DEBIAN/conffiles"
-# Atualização: o agente que já está rodando continua com o código antigo na memória (visto em
-# 03/12/2026: 0.4.1 rodando depois de instalar a 0.4.10). O supervisor reinicia sozinho, em 10 s,
-# quando o agente morre por sinal que não é pedido de parada; aqui só encerramos o agente antigo.
-cat >"$stage/DEBIAN/postinst" <<'POST'
-#!/bin/sh
-set -e
-if [ "$1" = configure ] && [ -n "${2:-}" ]; then
-  pkill -KILL -f '^/usr/lib/tcf-raio/node /usr/lib/tcf-raio/desktop\.mjs( --segundo-plano)?$' 2>/dev/null || true
-fi
-exit 0
-POST
-chmod 0755 "$stage/DEBIAN/postinst"
 cd "$repo"
 node_modules/.bin/esbuild apps/agent/desktop.mjs --bundle --platform=node --target=node22 --format=esm --outfile="$stage/usr/lib/tcf-raio/desktop.mjs" --banner:js='import { createRequire } from "node:module";const require=createRequire(import.meta.url);' --external:bufferutil --external:utf-8-validate
 node_modules/.bin/esbuild apps/agent/processo-executor.mjs --bundle --platform=node --target=node22 --format=esm --outfile="$stage/usr/lib/tcf-raio/processo-executor.mjs"

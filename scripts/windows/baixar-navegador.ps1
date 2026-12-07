@@ -138,6 +138,26 @@ function Save-TcfChromiumZip {
 }
 
 # O navegador é opcional: qualquer falha fica restrita a esta etapa.
+# Extração rápida só pelo tar.exe do próprio Windows (pasta do sistema, Windows 10 1803+).
+# Devolve $false sem tar ou em falha, sem deixar nada pela metade; quem chama usa o Expand-Archive.
+function Expand-TcfZipRapido([string]$Zip, [string]$Destino) {
+    $sistema = [Environment]::GetFolderPath('System')
+    if (-not $sistema) { return $false }
+    $tar = Join-Path $sistema 'tar.exe'
+    if (!(Test-Path -LiteralPath $tar -PathType Leaf)) { return $false }
+    $ok = $false
+    try {
+        New-Item -ItemType Directory -Path $Destino | Out-Null
+        & $tar -xf $Zip -C $Destino | Out-Null
+        $ok = $LASTEXITCODE -eq 0
+    } catch { $ok = $false }
+    if (-not $ok -and (Test-Path -LiteralPath $Destino)) {
+        $null = @(Get-TcfTree $Destino)
+        Remove-Item -LiteralPath $Destino -Recurse -Force
+    }
+    return $ok
+}
+
 function Install-TcfChromium([string]$Root, [string]$Program) {
     $temporary = $null
     $parcial = $null
@@ -201,7 +221,11 @@ function Install-TcfChromium([string]$Root, [string]$Program) {
                 }
             }
         } finally { $archive.Dispose() }
-        Expand-Archive -LiteralPath $zip -DestinationPath $extracted
+        # tar.exe do Windows: ~3x mais rápido que a extração do PowerShell e com bem menos trabalho do
+        # antivírus (VM do teste: 7 s x 20 s no Chromium de 366 MB). As entradas já foram conferidas
+        # acima e a árvore é conferida de novo logo abaixo. Sem tar, ou se ele falhar, extrai como antes.
+        $extraiu = Expand-TcfZipRapido -Zip $zip -Destino $extracted
+        if (-not $extraiu) { Expand-Archive -LiteralPath $zip -DestinationPath $extracted }
         $null = @(Get-TcfTree $extracted)
         if (!(Test-Path -LiteralPath (Join-Path $extracted 'chrome-win\chrome.exe') -PathType Leaf)) {
             throw 'ZIP não contém chrome-win\chrome.exe'

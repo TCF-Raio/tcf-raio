@@ -10,6 +10,7 @@ import { lstat as lstatFs, open, readFile, realpath, rm, stat as statFs } from "
 import { uptime } from "node:os";
 import path from "node:path";
 import { SEM_IDENTIDADE, SistemaNaoSuportado } from "./contrato.mjs";
+import { criarProvaResidente, socketValido } from "./prova-conexao-windows.mjs";
 
 const w = path.win32;
 export { checkCommand } from "./guarda-powershell.mjs";
@@ -399,10 +400,10 @@ export async function abrirSemSeguirLink(arquivo, { lstat = lstatFs, abrir = ope
 const sids = new WeakMap();
 const SID = /^S-1-\d+(?:-\d+)+$/i;
 function powershell(env) { return w.join(sistema32(env), "WindowsPowerShell", "v1.0", "powershell.exe"); }
-async function consultar(script, args = [], { execFileImpl = execFile, env = process.env, timeout = 10_000 } = {}) {
+async function consultar(script, args = [], { execFileImpl = execFile, env = process.env, timeout = 10_000, signal } = {}) {
   return new Promise((done, fail) => execFileImpl(powershell(env),
     ["-NoProfile", "-NonInteractive", "-Command", script, ...args],
-    { windowsHide: true, timeout, maxBuffer: 1024 * 1024, encoding: "utf8" },
+    { windowsHide: true, timeout, maxBuffer: 1024 * 1024, encoding: "utf8", ...(signal ? {signal} : {}) },
     (error, stdout) => error ? fail(error) : done(String(stdout).trim())));
 }
 async function sidAtual(options = {}) {
@@ -417,6 +418,14 @@ async function sidAtual(options = {}) {
 
 const donos = new WeakMap();
 const DONO_TTL_MS = 30_000;
+// Prazo estourado na consulta (PowerShell lento com a máquina carregada) não é resposta «outro dono».
+// Só nesse caso, e só se o objeto relido agora tiver a mesma identidade e o mesmo ctime de um «sim»
+// de até 2 min atrás, o «sim» continua valendo. Qualquer outro erro (acesso negado, caminho sumido),
+// resposta de outro dono ou falta de «sim» anterior nega como antes. A chave não prova que o dono
+// não mudou (quem pode regravar atributos regrava o ctime): é a mesma confiança do cache de 30 s,
+// esticada só enquanto a consulta não responde. Medido na VM em 06/12/2026: a negação passageira
+// trocava as regras do navegador para «nada liberado» e derrubava a sessão do robô.
+const DONO_TOLERANCIA_MS = 2 * 60_000;
 const base64 = texto => "'" + Buffer.from(texto, "utf8").toString("base64") + "'";
 
 /** Aceita caminho direto; chamadores portáveis passam (stat, caminho).
@@ -441,15 +450,30 @@ export async function ehDoUsuario(infoOuCaminho, caminhoOuOpcoes, opcoes = {}) {
     const cache = donos.get(executor);
     const key = id ? JSON.stringify([sistema32(options.env || process.env), sid, normalizar(caminho), id, String(info.ctimeNs ?? info.ctimeMs ?? "")]) : null;
     const agora = (options.agora || Date.now)();
-    if (key && cache.get(key) > agora) return true;
+    if (key && cache.get(key)?.ate > agora) return true;
     // PS 5.1 reinterpreta os argumentos após -Command como texto. Base64 em argumento
     // separado impede que aspas, $, ; ou crases do nome virem código. O script é fixo.
     const script = "& { $ErrorActionPreference='Stop'; $args[0]=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($args[0])); (Get-Acl -LiteralPath $args[0]).GetOwner([System.Security.Principal.SecurityIdentifier]).Value }";
-    const owner = await consultar(script, ["'" + Buffer.from(caminho, "utf8").toString("base64") + "'"], options);
+    let owner;
+    try { owner = await consultar(script, ["'" + Buffer.from(caminho, "utf8").toString("base64") + "'"], options); }
+    catch (erro) {
+      const visto = key ? cache.get(key)?.visto : undefined;
+      if (erro?.killed !== true || visto === undefined || (options.agora || Date.now)() - visto > DONO_TOLERANCIA_MS) return false;
+      // O stat do chamador é anterior à consulta: relê e exige o mesmo objeto, sem link no lugar.
+      // Mesma leitura (e mesma precisão) que gerou a chave, para os valores serem comparáveis.
+      const reler = direto ? (options.stat || statFs) : (options.lstat || lstatFs);
+      const depois = await reler(caminho, { bigint: typeof info.ino === "bigint" }).catch(() => null);
+      const idDepois = identidade(depois);
+      return !!idDepois && !depois.isSymbolicLink?.() && JSON.stringify(idDepois) === JSON.stringify(id) &&
+        String(depois.ctimeNs ?? depois.ctimeMs ?? "") === String(info.ctimeNs ?? info.ctimeMs ?? "");
+    }
     const ok = SID.test(owner) && owner === sid;
-    if (ok && key) {
-      if (cache.size >= 256) cache.clear();
-      cache.set(key, agora + DONO_TTL_MS);
+    if (key) {
+      if (!ok) cache.delete(key);
+      else {
+        if (cache.size >= 256) cache.clear();
+        cache.set(key, { ate: agora + DONO_TTL_MS, visto: agora });
+      }
     }
     return ok;
   } catch { return false; }
@@ -469,13 +493,22 @@ export async function protegerEstado(caminho, options = {}) {
   const scriptUrl = path.basename(fileURLToPath(import.meta.url)) === "windows.mjs"
     ? new URL("../../../scripts/windows/proteger-estado.ps1", import.meta.url)
     : new URL("./proteger-estado.ps1", import.meta.url);
-  try {
-    const script = (await readFile(scriptUrl, "utf8")).replace(/^\uFEFF/, "");
-    const resposta = await consultar("& { " + script + "\n}", [base64(caminho)], options);
-    if (resposta === "TCF_ESTADO_PRIVADO") return;
-  } catch (cause) {
-    throw new SistemaNaoSuportado("Não foi possível proteger a DACL exclusiva da pasta de estado; o agente não inicia.", { cause });
+  // Logo depois de instalar/atualizar, a janela e o agente partem juntos e fazem esta mesma proteção
+  // enquanto o navegador ainda é extraído: o PowerShell pode falhar ou estourar o prazo por instantes
+  // (VM, 07/12/2026: «agente-fim.txt» mostrou o agente desistindo aqui e ninguém ficava rodando).
+  // Repete algumas vezes; só segue com a confirmação positiva, como antes.
+  const tentativas = options.tentativas ?? 4, pausaMs = options.pausaMs ?? 3000;
+  let causa;
+  for (let tentativa = 1; tentativa <= tentativas; tentativa++) {
+    try {
+      const script = (await readFile(scriptUrl, "utf8")).replace(/^\uFEFF/, "");
+      const resposta = await consultar("& { " + script + "\n}", [base64(caminho)], options);
+      if (resposta === "TCF_ESTADO_PRIVADO") return;
+      causa = undefined;
+    } catch (cause) { causa = cause; }
+    if (tentativa < tentativas) await new Promise((ok) => setTimeout(ok, pausaMs));
   }
+  if (causa) throw new SistemaNaoSuportado("Não foi possível proteger a DACL exclusiva da pasta de estado; o agente não inicia.", { cause: causa });
   throw new SistemaNaoSuportado("A DACL exclusiva da pasta de estado não foi confirmada; o agente não inicia.");
 }
 
@@ -793,16 +826,46 @@ export async function marcaMaquina({ execFileImpl = execFile, env = process.env 
 // Get-NetTCPConnection frios passaram de 10 s na VM de teste e a página abriu recusada.
 const PROVA_CONEXAO_MS = 30_000;
 
+/** Escopo de uma janela: warmup antecipado, fallback original e cancelamento no close. */
+export function criarProvaDeConexao(options = {}) {
+  const controller = new AbortController();
+  const env = options.env ?? process.env;
+  const filhos = new Map();
+  let closing = false, finish;
+  const closed = new Promise(resolve => { finish = resolve; });
+  const executar = options.execFileImpl ?? execFile;
+  const execFileImpl = (programa, args, opcoes, callback) => {
+    if (closing) { queueMicrotask(() => callback(new Error('janela encerrada'))); return; }
+    const child = executar(programa,args,opcoes,callback);
+    if (child?.once) {
+      const saiu = new Promise(resolve => child.once('close', () => { filhos.delete(child); resolve(); }));
+      filhos.set(child,saiu);
+    }
+    return child;
+  };
+  const consulta = {...options, execFileImpl, timeout:PROVA_CONEXAO_MS, signal:controller.signal};
+  const prova = criarProvaResidente({ ...options, env, programa:powershell(env), spawnImpl:options.spawnImpl ?? spawn,
+    avulsa:socket => mesmoUsuarioDaConexao(socket,consulta) });
+  return {...prova, closed, close() {
+    if (closing) return;
+    closing = true;
+    controller.abort(); prova.close();
+    // O callback de abort não prova que o processo já saiu. Aguarda também os pipes.
+    const esperando = [...filhos.values()];
+    for (const child of filhos.keys()) { try { child.kill('SIGKILL'); } catch {} }
+    Promise.all([prova.closed,...esperando]).then(finish);
+  }};
+}
+
 /** Prova o dono da ponta cliente exata; falha e resultados ambíguos recusam. */
 export async function mesmoUsuarioDaConexao(socket, options = {}) {
   options = { ...options, timeout: PROVA_CONEXAO_MS };
-  if (socket.localAddress !== "127.0.0.1" || socket.remoteAddress !== "127.0.0.1") return false;
-  if (![socket.localPort, socket.remotePort].every(p => Number.isInteger(p) && p > 0 && p <= 65535)) return false;
+  if (!socketValido(socket)) return false;
   try {
     const sid = await sidAtual(options);
     if (!sid) return false;
-    const script = "$ErrorActionPreference='Stop'; $c=@(Get-NetTCPConnection -LocalAddress 127.0.0.1 -RemoteAddress 127.0.0.1 -LocalPort " + socket.remotePort + " -RemotePort " + socket.localPort + " -State Established); if($c.Count -ne 1){exit 1}; $p=Get-CimInstance Win32_Process -Filter ('ProcessId='+$c[0].OwningProcess); $o=$p | Invoke-CimMethod -MethodName GetOwnerSid; if($o.ReturnValue -ne 0){exit 1}; $o.Sid";
-    const owner = await consultar(script, [], options);
+    const script = "& { param([int]$localPort,[int]$remotePort) $ErrorActionPreference='Stop'; $c=@(Get-NetTCPConnection -LocalAddress 127.0.0.1 -RemoteAddress 127.0.0.1 -LocalPort $localPort -RemotePort $remotePort -State Established); if($c.Count -ne 1){exit 1}; $p=Get-CimInstance Win32_Process -Filter ('ProcessId='+$c[0].OwningProcess); $o=$p | Invoke-CimMethod -MethodName GetOwnerSid; if($o.ReturnValue -ne 0){exit 1}; $o.Sid }";
+    const owner = await consultar(script, [String(socket.remotePort),String(socket.localPort)], options);
     return SID.test(owner) && owner === sid;
   } catch { return false; }
 }

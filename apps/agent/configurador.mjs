@@ -51,10 +51,13 @@ export const ALVO = Object.freeze({
   pedido: '"#prompt-textarea, div.ProseMirror[contenteditable=true], [role=textbox][contenteditable=true]"',
   instalar: "getByRole('button', { name: /^(Install plugin|Instalar plugin)$/ })",
   logado: '\"button[data-testid=accounts-profile-button], button[data-testid=profile-button], button[aria-label=\'Open profile menu\'], button[aria-label=\'Abrir menu do perfil\'], button:text-is(\'Add\'), button:text-is(\'Adicionar\')\"',
-  // Cartões OU vazio explícito: o cabeçalho sozinho aparece antes dos dados.
-  pessoaisProntos: '\"main a[href*=\'/plugins/plugin\'], main :text-matches(\'^(No plugins created yet|You haven.t created any plugins yet|Nenhum plugin criado ainda|Você ainda não criou nenhum plugin)[.!]?$\', \'i\')\"',
+  // ChatGPT aberto SEM conta (07/12/2026: a página de plugins passou a abrir deslogada, com o
+  // diretório público e os botões de entrada, sem redirecionar para o login).
+  deslogado: '\"button[data-testid=login-button], a[data-testid=login-button], button[data-testid=signup-button], button:text-is(\'Log in\'), a:text-is(\'Log in\'), button:text-is(\'Entrar\'), a:text-is(\'Entrar\'), button:text-is(\'Sign up for free\'), a:text-is(\'Sign up for free\')\"',
+  // Só cartões das seções próprias: terceiros e cabeçalhos não encerram a espera.
+  pessoaisProntos: '\"main #plugins-created-by-you a[href*=\'/plugins/plugin\'], main #plugins-personal a[href*=\'/plugins/plugin\']\"',
   instaladosProntos: '\"main a[href*=\'/settings/plugins-settings/plugin\'], main a[href*=\'/plugins/plugin\'], main :text-matches(\'^(No plugins installed|No plugins installed yet|No apps installed|You haven.t installed any plugins yet|Nenhum plugin instalado|Nenhum app instalado|Você ainda não instalou nenhum plugin)[.!]?$\', \'i\')\"',
-  pessoais: "getByRole('heading', { name: /^(Created by you|Criados por você|Criado por você)$/ })",
+  pessoais: "getByRole('heading', { name: /^(Created by you|Criados por você|Criado por você|Personal|Pessoal|Pessoais)$/ })",
   // Lê só a linha URL, nunca uma URL solta na descrição do plugin.
   urlConfigurada: '\"main :is(div,li,tr,section):has(> :text-is(\'URL\'))\"',
   conectar: "getByRole('button', { name: /^(Connect|Conectar)$/ })",
@@ -87,6 +90,7 @@ export const ETAPAS_GUIADAS = Object.freeze({
   conectar: Object.freeze({ titulo: "Conectar o plugin", mensagem: "O robô abre o plugin TCF Raio no ChatGPT e clica em Conectar. Abre a página de entrada do TCF Raio." }),
   autorizar: Object.freeze({ titulo: "Autorizar este computador", mensagem: "O robô entra no TCF Raio por este computador e clica em Autorizar. Depois disso, falta testar pelo ChatGPT." }),
 });
+const REABRIR_NAVEGADOR = "Feche as janelas do navegador do TCF Raio e clique em Tentar de novo para reabri-lo.";
 export const MENSAGEM_VARIOS_NAVEGADORES = "Há mais de um navegador com a extensão TCF Raio aberto. Feche os outros e deixe só o navegador do TCF Raio.";
 
 export const MENSAGEM_PARADO = "Você parou a configuração. Nada foi desfeito: clique em Iniciar novamente quando quiser.";
@@ -117,30 +121,51 @@ const conferirInstalados = (nome) =>
 
 const PESSOAIS = "https://chatgpt.com/plugins?directoryTab=personal";
 export const PEDIDO_TESTE = "Use o TCF Raio para listar a minha pasta pessoal";
-// O script é fixo e só lê a seção pessoal; nenhum texto da página vira código ou comando.
+// Scripts fixos: nenhum texto da página vira código ou comando.
+async function revelarPessoais() {
+  /* Personal fica no fim do diretório novo e pode surgir sob demanda. Rola até a última
+     seção já montada e aguarda a própria seção por, no máximo, 25 s. Não lê cartões. */
+  const limite = Date.now() + 25000;
+  while (true) {
+    const secoes = [...document.querySelectorAll('main #plugins-created-by-you, main #plugins-personal')];
+    if (secoes.length) { secoes[0].scrollIntoView({ block: 'end' }); return; }
+    const abas = [...document.querySelectorAll('main [role="tab"][aria-selected="true"]')];
+    if (abas.some(e => /^(Personal|Pessoal|Pessoais)$/.test(e.textContent.trim()) && (e.offsetWidth || e.offsetHeight))) return;
+    if (Date.now() >= limite) return;
+    const categorias = [...document.querySelectorAll('main section')];
+    const fim = categorias.at(-1) || document.querySelector('main');
+    if (fim) fim.scrollIntoView({ block: 'end' });
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+}
 function lerPessoais() {
-  /* Estrutura real (ChatGPT, 01/12/2026): <section id="plugins-created-by-you"> com um H2 e, por
-     cartão, um <a href="/plugins/plugin_…"> VAZIO sobreposto; o nome fica no irmão do link. */
+  /* 01/12: plugins-created-by-you / Created by you. 06/12: plugins-personal / Personal.
+     Nos dois formatos o link do cartão é vazio e o nome fica no irmão. */
   const link = 'a[href*="/plugins/plugin"]';
+  const antigo = /^(Created by you|Criados por você|Criado por você)$/;
+  const novo = /^(Personal|Pessoal|Pessoais)$/;
+  const secoes = [...document.querySelectorAll('#plugins-created-by-you, #plugins-personal')];
   const cabecalhos = [...document.querySelectorAll('main h1, main h2, main h3, main h4, main h5, main h6, main [role="heading"]')]
-    .filter(e => /^(Created by you|Criados por você|Criado por você)$/.test(e.textContent.trim()));
-  if (cabecalhos.length > 1) return JSON.stringify({ plugins: null });
+    .filter(e => antigo.test(e.textContent.trim()) || novo.test(e.textContent.trim()));
+  if (secoes.length > 1 || cabecalhos.length > 1) return JSON.stringify({ plugins: null });
   if (!cabecalhos.length) {
-    /* Conta sem plugin próprio: a seção não existe. Só vale com a aba pessoal visível. */
-    const aba = [...document.querySelectorAll('main [role="tab"][aria-selected="true"]')]
-      .some(e => /^(Personal|Pessoal|Pessoais)$/.test(e.textContent.trim()) && (e.offsetWidth || e.offsetHeight));
-    return JSON.stringify({ plugins: aba && !document.getElementById('plugins-created-by-you') ? [] : null, semSecao: true });
+    /* Só o layout antigo tem prova medida de ausência: aba pessoal selecionada e visível,
+       sem nenhuma seção própria. No diretório novo, ausência permanece ilegível. */
+    const abas = [...document.querySelectorAll('main [role="tab"][aria-selected="true"]')];
+    const aba = abas.length === 1 && novo.test(abas[0].textContent.trim()) && (abas[0].offsetWidth || abas[0].offsetHeight);
+    return JSON.stringify({ plugins: aba && !secoes.length && !document.querySelector('#plugins-store-page-search') ? [] : null, semSecao: true });
   }
   const cabecalho = cabecalhos[0];
   let secao = cabecalho.parentElement;
   while (secao && !['SECTION', 'MAIN', 'BODY', 'HTML'].includes(secao.tagName) && secao.getAttribute('role') !== 'region') secao = secao.parentElement;
-  if (!secao || ['MAIN', 'BODY', 'HTML'].includes(secao.tagName)) return JSON.stringify({ plugins: null });
-  /* A seção não pode conter outro título de seção: senão não dá para delimitar a autoria. */
+  if (!secao || secao.tagName !== 'SECTION' || secoes.length !== 1 || secoes[0] !== secao) return JSON.stringify({ plugins: null });
+  const titulo = secao.getAttribute('id') === 'plugins-personal' ? novo : antigo;
+  if (!titulo.test(cabecalho.textContent.trim())) return JSON.stringify({ plugins: null });
+  /* Outro título/região dentro da seção impede delimitar a autoria. */
   const outros = [...secao.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"], section, [role="region"]')].filter(e => e !== cabecalho);
   if (outros.length) return JSON.stringify({ plugins: null });
   const primeira = t => (t || '').split(String.fromCharCode(10)).map(l => l.trim()).find(Boolean) || '';
-  /* O título aparece antes dos cartões: seção presente e sem nenhum cartão é «ainda carregando»,
-     nunca lista vazia (uma conta sem plugin próprio não tem a seção). */
+  /* Seção presente sem cartões nunca prova lista vazia, mesmo com texto de vazio. */
   if (!secao.querySelector(link)) return JSON.stringify({ plugins: null });
   return JSON.stringify({ plugins: [...secao.querySelectorAll(link)].map(a => ({
     nome: primeira(a.innerText || a.textContent) || primeira(a.parentElement && a.parentElement.innerText),
@@ -185,11 +210,35 @@ function dadosPessoais(saida, nome) {
 // O título é JSON e pode conter endereços falsos: só o campo depois dele é URL.
 const ORIGENS_LOGIN = new Set(['https://auth.openai.com', 'https://auth0.openai.com',
   'https://accounts.google.com', 'https://login.microsoftonline.com', 'https://login.live.com', 'https://appleid.apple.com']);
+function urlLida(saida) {
+  return saida.match(/^✓ get url[^\n]*\n\s*(https:\/\/\S+)/m)?.[1];
+}
+
+function faltaProvaDeAbertura(erro) {
+  return /Configuration opening proof missing/i.test(erro?.message ?? "");
+}
+
 function paginaDeLogin(endereco) {
   try {
     const url = new URL(endereco);
     return !url.username && !url.password && (ORIGENS_LOGIN.has(url.origin) ||
       url.origin === 'https://chatgpt.com' && /^\/auth(?:\/|$)/.test(url.pathname));
+  } catch { return false; }
+}
+// Endereço atual de UMA aba na lista do motor, em qualquer site (no login ela passa por Google,
+// Microsoft, Apple…). null: a aba não está mais na lista (a pessoa fechou).
+function enderecoDaAba(saida, id) {
+  for (const l of String(saida).split('\n')) {
+    const m = l.match(/^\s*\*?\s*(\d+)(?: \[[^\]\n]+\])? "(?:[^"\\]|\\.)*" [—-] (https?:\/\/\S+?)(?: \((?:yours|active|yours, active)\))?\s*$/);
+    if (m && m[1] === String(id)) return m[2];
+  }
+  return null;
+}
+// Página do ChatGPT fora do login: só ali o robô volta a olhar a página.
+function noChatGPT(endereco) {
+  try {
+    const url = new URL(endereco);
+    return url.origin === 'https://chatgpt.com' && !url.username && !url.password && !paginaDeLogin(endereco);
   } catch { return false; }
 }
 function abasDoFluxo(saida, origemTcf) {
@@ -264,22 +313,29 @@ export async function configurarChatGPT({ conexaoAnterior, garantirNavegador, co
     return { estado: ESTADOS.FALHOU, mensagem: "Nome do plugin inválido no programa.", passos: [] };
   const passos = [];
   const sessaoPendente = Symbol("sessão pendente");
+  const controleRecusado = Symbol("controle da aba recusado");
   const sitePendente = Symbol("permissão de site pendente");
   let mensagemSite, encerrarConfiguracao;
-  let mensagemSessao, sessaoInicial;
+  let mensagemSessao, sessaoInicial, renovouConexao = false, renovouPorProva = false;
   const conferirSessao = async () => {
     if (!consultarPrograma) return; // Receita isolada; o programa sempre fornece a consulta.
     let status;
     try { status = await consultarPrograma(); } catch { status = null; }
     mensagemSessao = status?.conexoes > 1 ? MENSAGEM_VARIOS_NAVEGADORES : "A conexão com o navegador do TCF Raio foi interrompida. Clique em Iniciar novamente para reabrir e continuar.";
     let sessao = status?.sessoes?.length === 1 && status.sessoes[0].viaArquivo === true ? status.sessoes[0] : null;
+    let viaManual = false;
     // O desvio manual só retoma a conexão que o programa conferiu depois de abrir.
     // Um resultado antigo não autoriza outro perfil nem uma reconexão posterior.
     const manual = status?.conexoesAtuais?.length === 1 ? status.conexoesAtuais[0] : null;
     if (!sessao && conexaoAnterior?.estado === ESTADOS.CONECTADO && status?.publicKey === conexaoAnterior.publicKey &&
         Number.isFinite(conexaoAnterior.aberturaEm) && manual?.inicio > conexaoAnterior.aberturaEm &&
         manual.inicio <= Date.now() && manual.id === conexaoAnterior.sessao?.id && manual.browserId === conexaoAnterior.sessao?.browserId &&
-        status.aguardandoPermitir === false) sessao = manual;
+        status.aguardandoPermitir === false) { sessao = manual; viaManual = true; }
+    // A permissão temporária para o robô mexer no ChatGPT só vale numa conexão comprovada pelo
+    // arquivo. Um pareamento comum pode continuar vivo mesmo sem essa prova. Na entrada,
+    // se o daemon oferece a concessão, tenta renovar antes de usar o consentimento manual.
+    if (viaManual && !sessaoInicial && !renovouConexao && garantirNavegador &&
+        status?.configurationSiteGrantV1 === true) throw sessaoPendente;
     if (status?.conexoes !== 1 || !sessao || !sessao.browserId || status.aguardandoPermitir === true ||
         (sessaoInicial && (sessao.id !== sessaoInicial.id || sessao.browserId !== sessaoInicial.browserId || status.publicKey !== sessaoInicial.publicKey))) throw sessaoPendente;
     sessaoInicial ??= { ...sessao, publicKey: status.publicKey };
@@ -318,11 +374,13 @@ export async function configurarChatGPT({ conexaoAnterior, garantirNavegador, co
       comandos = comandos.replace(/--timeout (\d+)/g, (_, ms) => `--timeout ${Math.min(Number(ms), restante)}`);
     }
     let r;
+    const inicioLote = Date.now();
     try {
       r = await executar(comandos);
     } catch (erro) {
       r = { saida: String(erro?.message ?? erro), falhou: true };
     }
+    const msLote = Date.now() - inicioLote;
     // Só o sinal da ponte e a marca ✗ do motor contam: o texto da página é dado.
     const ok = !r?.falhou && !/^\s*✗/m.test(String(r?.saida ?? ""));
     // Só uma falha do motor aciona a orientação. Nunca reenvia um lote que pode ter criado
@@ -341,42 +399,93 @@ export async function configurarChatGPT({ conexaoAnterior, garantirNavegador, co
     passos.push({ nome: passo, ok });
     // Diário para o suporte (fica só neste computador): o que o motor respondeu em cada passo.
     // O link de entrada do computador (uso único, 2 min) nunca fica gravado.
-    diario?.push({ passo, ok, saida: String(r?.saida ?? "").replace(/token=[A-Za-z0-9._%-]+/g, "token=[oculto]").slice(0, 6000) });
+    // Hora e duração de cada lote: sem elas o diário não mostra onde o tempo foi (VM, 05/12/2026).
+    diario?.push({ passo, ok, em: new Date(inicioLote).toISOString(), ms: msLote, saida: String(r?.saida ?? "").replace(/token=[A-Za-z0-9._%-]+/g, "token=[oculto]").slice(0, 6000) });
     await conferirParada();
-    return { ok, saida: String(r?.saida ?? "") };
+    const saida = String(r?.saida ?? "");
+    if (!ok && /^(?:✗[^\n]*? [—-] )?(?:TCF Raio: origem n[ãa]o autoriz[áa]vel\.?|no internal CDP session\.?|The tab detached from the debugger before it was ready[^\n]*)\s*$/im.test(saida)) {
+      // Um redirecionamento para login pode ter ocorrido entre a listagem e o comando.
+      // Só consulta metadados e só na fase de abertura/espera. Nunca repete um lote de escrita.
+      if (abaFluxo && comandos !== "tab list" && ["abrir", "mostrar_login", "esperar_login"].includes(passo)) {
+        const lista = await rodarUmaVez("conferir_aba", "tab list");
+        const endereco = lista.ok && enderecoDaAba(lista.saida, abaFluxo);
+        if (paginaDeLogin(endereco)) return { ok, saida, login: endereco };
+      }
+      throw controleRecusado;
+    }
+    return { ok, saida };
   };
   const loginPendente = Symbol("login pendente");
   // O prazo pertence à tentativa inteira: voltar ao login/MFA não concede mais tempo.
   let limiteLogin;
-  const esperarEntrada = async () => {
+  const esperarEntrada = async (enderecoLido) => {
     limiteLogin ??= Date.now() + esperaLoginMs;
-    const mensagem = "Entre na sua conta do ChatGPT na janela que abriu; o robô continua sozinho";
+    const mensagem = "Entre na sua conta do ChatGPT na janela que abriu. Depois disso, o robô continua sozinho.";
+    const mensagemSemConta = "O ChatGPT abriu sem conta. Na janela do navegador, clique em «Log in» (Entrar) e entre na sua conta. Depois disso, o robô continua sozinho.";
     const abas = await rodarUmaVez("mostrar_login", "tab list");
-    const candidatas = abasDoFluxo(abas.saida, origemTcf);
-    if (!abas.ok || !abaFluxo || !candidatas.some(a => a.id === abaFluxo)) throw abaPerdida;
-    await rodarUmaVez("mostrar_login", `tab show ${abaFluxo}`);
+    const inicio = abas.ok && abaFluxo ? enderecoDaAba(abas.saida, abaFluxo) : null;
+    if (!inicio) throw abaPerdida;
+    // Nas páginas de login (chatgpt.com/auth, OpenAI, Google, Microsoft, Apple) o motor não toca na
+    // aba: «tab show» e «wait» ali davam «origem não autorizável» em sequência e, no login com
+    // Google, viravam um pedido para a pessoa permitir google.com (teste real na VM, 05/12/2026).
+    let viuLogin = paginaDeLogin(enderecoLido) || paginaDeLogin(inicio);
+    if (noChatGPT(inicio)) {
+      const mostrar = await rodarUmaVez("mostrar_login", `tab show ${abaFluxo}`);
+      viuLogin ||= Boolean(mostrar.login);
+    }
     try { await frente?.(); } catch {}
-    await aviso?.({ estado: ESTADOS.ENTRAR, mensagem });
-    while (Date.now() < limiteLogin) {
+    await aviso?.(viuLogin ? { estado: ESTADOS.ENTRAR, mensagem } :
+      { estado: "em_andamento_etapa", mensagem: "Aguardando o ChatGPT abrir a página de plugins." });
+    // Uma página lenta pode redirecionar depois. Só a entrada identificada usa a espera de cinco minutos.
+    const limitePagina = Math.min(limiteLogin, Date.now() + 20_000);
+    const prazoAtual = () => viuLogin ? limiteLogin : limitePagina;
+    while (Date.now() < prazoAtual()) {
       await conferirParada();
-      await pausa(Math.max(1, Math.min(pausaMs, limiteLogin - Date.now())));
+      await pausa(Math.max(1, Math.min(pausaMs, prazoAtual() - Date.now())));
       await conferirParada();
-      const restante = limiteLogin - Date.now();
+      const restante = prazoAtual() - Date.now();
       if (restante <= 0) break;
-      const pronto = await rodarUmaVez("esperar_login", `wait ${ALVO.logado} --timeout ${Math.min(2000, restante)}`);
-      if (Date.now() < limiteLogin && pronto.ok && pronto.saida.includes("✓ wait " + ALVO.logado)) {
-        await aviso?.({ estado: "em_andamento_etapa", mensagem: "Você entrou. O robô está continuando." });
+      // Só o endereço da aba (lista de abas, sem abrir a página) diz se a pessoa ainda está no login.
+      const lista = await rodarUmaVez("esperar_login", "tab list");
+      const agora = lista.ok ? enderecoDaAba(lista.saida, abaFluxo) : undefined;
+      if (agora === null) throw abaPerdida;
+      if (!viuLogin && paginaDeLogin(agora)) {
+        viuLogin = true;
+        await aviso?.({ estado: ESTADOS.ENTRAR, mensagem });
+      }
+      if (!noChatGPT(agora)) continue;
+      const resta = prazoAtual() - Date.now();
+      if (resta <= 0) break;
+      const pronto = await rodarUmaVez("esperar_login", `wait ${ALVO.logado} --timeout ${Math.min(2000, resta)}`);
+      if (pronto.login && !viuLogin) {
+        viuLogin = true;
+        await aviso?.({ estado: ESTADOS.ENTRAR, mensagem });
+      }
+      if (Date.now() < prazoAtual() && pronto.ok && pronto.saida.includes("✓ wait " + ALVO.logado)) {
+        await aviso?.({ estado: "em_andamento_etapa", mensagem: "O ChatGPT está pronto. O robô está continuando." });
         return;
       }
+      // Página do ChatGPT aberta sem conta: os botões de entrada são a prova positiva de que falta
+      // o login (não é página lenta). Passa a valer o prazo de login e o aviso certo para a pessoa.
+      const sobra = prazoAtual() - Date.now();
+      if (!viuLogin && !pronto.ok && sobra > 0) {
+        const fora = await rodarUmaVez("esperar_login", `wait ${ALVO.deslogado} --timeout ${Math.min(1000, sobra)}`);
+        if (fora.ok && fora.saida.includes("✓ wait " + ALVO.deslogado)) {
+          viuLogin = true;
+          await aviso?.({ estado: ESTADOS.ENTRAR, mensagem: mensagemSemConta });
+        }
+      }
     }
-    throw loginPendente;
+    if (viuLogin) throw loginPendente;
+    mensagemLeitura = "O ChatGPT não terminou de abrir a página de plugins. Clique em Tentar de novo.";
+    throw leituraPendente;
   };
   const rodar = async (passo, comandos) => {
     let r = await rodarUmaVez(passo, comandos);
     // Uma sessão pode expirar no meio. Só o endereço lido pelo motor aciona a retomada.
-    const url = r.saida.match(/✓ get url[^\n]*\n\s*(https:\/\/\S+)/)?.[1];
+    const url = urlLida(r.saida);
     if (!r.ok && passo !== "abrir" && paginaDeLogin(url)) {
-      await esperarEntrada();
+      await esperarEntrada(url);
       r = await rodarUmaVez(passo, comandos);
     }
     return r;
@@ -403,6 +512,7 @@ export async function configurarChatGPT({ conexaoAnterior, garantirNavegador, co
       if (erro !== sessaoPendente || !garantirNavegador || mensagemSessao === MENSAGEM_VARIOS_NAVEGADORES) throw erro;
       // Só na entrada: perder ou trocar a sessão no meio de um lote continua interrompendo.
       await conferirParada();
+      renovouConexao = true;
       const conexao = await garantirNavegador();
       await conferirParada();
       if (conexao.estado !== ESTADOS.CONECTADO) return { ...conexao, abrirNavegador: [ESTADOS.FALHOU, SEM_NAVEGADOR].includes(conexao.estado), passos };
@@ -410,16 +520,54 @@ export async function configurarChatGPT({ conexaoAnterior, garantirNavegador, co
       await conferirSessao();
     }
     if (!(await seguir(1, "abrir"))) return parado();
+    let erroInicio;
     try { encerrarConfiguracao = await iniciarConfiguracao?.(sessaoInicial); }
-    catch (erro) { return { estado: ESTADOS.PENDENTE, mensagem: String(erro?.message ?? erro), passos }; }
+    catch (erro) { erroInicio = erro; }
+    // A abertura é consumida no pareamento. Se begin recusar o contexto dessa conexão,
+    // só outra conexão comprovada pode retomar esta tentativa de configuração.
+    // A renovação da ENTRADA (conexão antiga ou navegador fechado) não gasta esta: logo depois de
+    // abrir o navegador a prova pode faltar no primeiro começo (VM, 07/12/2026: o primeiro uso após
+    // atualizar parava no guia manual). Uma renovação com prova exigida por tentativa, e só uma.
+    if (faltaProvaDeAbertura(erroInicio) && garantirNavegador && !renovouPorProva) {
+      renovouPorProva = true;
+      renovouConexao = true;
+      await conferirParada();
+      const anterior = sessaoInicial;
+      const conexao = await garantirNavegador({ exigirProva: true });
+      await conferirParada();
+      if (conexao.estado !== ESTADOS.CONECTADO) return { ...conexao, abrirNavegador: [ESTADOS.FALHOU, SEM_NAVEGADOR].includes(conexao.estado), passos };
+      conexaoAnterior = conexao;
+      sessaoInicial = undefined;
+      await conferirSessao();
+      if (sessaoInicial?.viaArquivo !== true || sessaoInicial.configurationSiteGrantV1 !== true ||
+          sessaoInicial.publicKey !== anterior?.publicKey || sessaoInicial.id === anterior?.id ||
+          sessaoInicial.id !== conexao.sessao?.id || sessaoInicial.browserId !== conexao.sessao?.browserId)
+        throw controleRecusado;
+      erroInicio = undefined;
+      try { encerrarConfiguracao = await iniciarConfiguracao?.(sessaoInicial); }
+      catch (erro) { erroInicio = erro; }
+      if (!erroInicio && !encerrarConfiguracao) throw controleRecusado;
+    }
+    if (faltaProvaDeAbertura(erroInicio)) throw controleRecusado;
+    if (erroInicio) return { estado: ESTADOS.PENDENTE, mensagem: String(erroInicio?.message ?? erroInicio), passos };
     await conferirParada();
 
     // 1. Abrir e olhar (um lote). Na primeira vez a extensão pede o Permitir da PESSOA: a extensão
     // abre sozinha uma aba com o código; aqui o código vai para a tela de Configurações e a receita
     // ESPERA (sem novo clique em Configurar automaticamente).
-    const abrir = `goto ${PAGINA}\ntab list\nget url\nwait ${ALVO.adicionar} --timeout 45000`;
+    // 20 s: sem login, o ChatGPT só redireciona para a entrada DEPOIS de carregar, e esperar 45 s pelo
+    // «Adicionar» ali era tempo perdido (teste real na VM). Página lenta também cai na espera abaixo,
+    // que confere pela própria aba e segue assim que o ChatGPT aparece.
+    const abrir = `goto ${PAGINA}\ntab list\nget url\nwait ${ALVO.adicionar} --timeout 20000`;
     let aberto = await rodar("abrir", abrir);
-    for (let esperou = 0; !aberto.ok && /Click Allow|Permitir|Allow\b/i.test(aberto.saida) && esperou < esperaPermitirMs; esperou += pausaMs) {
+    // Na primeira navegação de um navegador recém-aberto a extensão troca a ligação com a aba e o
+    // motor devolve «Tab attachment was replaced» sem ter aberto nada (VM, 07/12/2026: a instalação
+    // do zero parava aqui com «Não consegui abrir o ChatGPT»). Passageiro: uma repetição, e só uma.
+    if (!aberto.ok && !aberto.login && /Tab attachment was replaced/i.test(aberto.saida)) {
+      await pausa(pausaMs);
+      aberto = await rodar("abrir", abrir);
+    }
+    for (let esperou = 0; !aberto.ok && !aberto.login && /Click Allow|Permitir|Allow\b/i.test(aberto.saida) && esperou < esperaPermitirMs; esperou += pausaMs) {
       const codigo = aberto.saida.match(/\b(\d{3} \d{3})\b/)?.[1];
       await aviso?.({
         estado: ESTADOS.PERMITIR,
@@ -432,8 +580,9 @@ export async function configurarChatGPT({ conexaoAnterior, garantirNavegador, co
       aberto = await rodar("abrir", abrir);
     }
     // Login/MFA pertence à pessoa. Consulta a mesma aba, sem navegar e apagar o formulário.
-    if (!aberto.ok && (/✓ get url/.test(aberto.saida) || /auth|login/i.test(aberto.saida))) {
-      await esperarEntrada();
+    const endereco = aberto.login ?? urlLida(aberto.saida) ?? enderecoDaAba(aberto.saida, abaFluxo);
+    if (!aberto.ok && (paginaDeLogin(endereco) || noChatGPT(endereco))) {
+      await esperarEntrada(endereco);
       // O login pode terminar na página inicial: volta ao endereço da etapa que estava rodando.
       aberto = await rodar("abrir", abrir);
     }
@@ -458,10 +607,12 @@ export async function configurarChatGPT({ conexaoAnterior, garantirNavegador, co
         for (let tentativa = 0; tentativa < 3; tentativa++) {
           const avaliarPessoais = `eval ${aspas(lerPessoais.toString().replace(/\s*\n\s*/g, " "))}`;
           const leituraPessoal = `get url\n${avaliarPessoais}`;
-          const pessoal = await rodar("pessoais", `goto ${PESSOAIS}\nget url\nwait ${ALVO.pessoaisProntos} --timeout 25000\n${avaliarPessoais}`);
-          const ler = r => r.ok && r.saida.match(/✓ get url[^\n]*\n\s*(https:\/\/\S+)/)?.[1] === PESSOAIS ? dadosPessoais(r.saida, alvo) : null;
+          const revelar = `eval ${aspas(revelarPessoais.toString().replace(/\s*\n\s*/g, " "))}`;
+          const pessoal = await rodar("pessoais", `goto ${PESSOAIS}\n${revelar}\nget url\nwait ${ALVO.pessoaisProntos} --timeout 25000\n${avaliarPessoais}`);
+          // O lançamento novo remove a consulta. Só os dois endereços conhecidos são aceitos.
+          const ler = r => r.ok && [PESSOAIS, PAGINA].includes(urlLida(r.saida)) ? dadosPessoais(r.saida, alvo) : null;
           let proprios = ler(pessoal);
-          // Conta sem plugin próprio: nenhum cartão aparece e a espera estoura. Lê sem esperar.
+          // Após timeout, lê a mesma página. Só o leitor pode provar vazio no layout antigo.
           if (!proprios && !pessoal.ok) proprios = ler(await rodar("pessoais_sem_cartao", leituraPessoal));
           const mesmosIds = (a, b) => a.size === b.size && [...a].every(id => b.has(id));
           if (proprios) {
@@ -590,7 +741,7 @@ export async function configurarChatGPT({ conexaoAnterior, garantirNavegador, co
       }
       // O ChatGPT leva uns 15–20 s para criar o plugin e só então mostra «Continuar em <nome>»
       // (medido em 29/11/2026): sair da página antes disso cancelava a criação.
-      // Confere na lista de instalados (o ChatGPT não mostra o nome em /plugins logo depois); vale
+      // Reconfere autoria nas seções próprias, instalados e URL pela mesma procura; vale
       // mesmo se a espera acima não viu a confirmação, porque o plugin pode ter sido criado.
       plugin ??= await procurar(nome, "conferir");
       if (!plugin) {
@@ -725,6 +876,7 @@ export async function configurarChatGPT({ conexaoAnterior, garantirNavegador, co
       return { estado: ESTADOS.PENDENTE, mensagem: "Autorizei, mas o ChatGPT ainda não mostrou o plugin conectado. Clique em Tentar de novo.", passos };
     return await pedirTeste(ESTADOS.CONECTADO);
   } catch (erro) {
+    if (erro === controleRecusado) return { estado: ESTADOS.PENDENTE, mensagem: "O ChatGPT abriu um conteúdo que o robô não pode controlar, e a configuração automática parou. Nada foi desfeito. Faça a ligação você mesmo em 5 passos com imagens: tcfraio.com.br/conectar.html", passos };
     if (erro === sitePendente) return { estado: ESTADOS.PENDENTE, mensagem: mensagemSite, passos };
     if (erro === abaPerdida) return { estado: ESTADOS.PENDENTE, mensagem: "Não consegui localizar a aba da configuração. Clique em Tentar de novo para reabrir o ChatGPT.", passos };
     if (erro === leituraPendente) return { estado: ESTADOS.PENDENTE, mensagem: mensagemLeitura, passos };
@@ -810,6 +962,10 @@ function modoDoPedido(raw) {
  * Quando a receita termina, quem fica na frente? O navegador do TCF Raio quando a próxima ação
  * da pessoa é LÁ (entrar no ChatGPT); em todos os outros casos, a janela de Configurações.
  */
+// Estados de uma configuração em curso (os mesmos que a janela trata como «rodando»).
+export const EM_CURSO_CONFIGURAR = new Set(["em_andamento", "em_andamento_etapa", "aguardando_avanco", "aguardando_permitir", "entrar_no_chatgpt"]);
+export const MENSAGEM_REINICIOU = "A configuração foi interrompida porque o TCF Raio reiniciou. Clique em Iniciar novamente.";
+
 export function quemFicaNaFrente(final) {
   return final?.estado === ESTADOS.ENTRAR ? "navegador" : "janela";
 }
@@ -977,9 +1133,12 @@ export function vigiarConfiguradorChatGPT({
         // Um Avançar/Parar que sobrou de outra vez não vale para este pedido.
         // Um Parar deste pedido que chegou antes do primeiro lote continua valendo.
         let parou = (await lerAvanco(id, null)) === "parar";
-        const concessao = criarConcessaoConfiguracao({ bridge, origemTcf,
+        // Uma concessão por tentativa de começo: se o daemon pedir uma prova de abertura nova, a
+        // receita renova a conexão e começa outra (a anterior já foi encerrada).
+        const novaConcessao = () => criarConcessaoConfiguracao({ bridge, origemTcf,
           gravar: tarefa => camada.gravarConfiguracaoNavegador({ extensao: extensaoPadrao(), tarefa }),
         });
+        let concessao = novaConcessao();
         encerrarAtiva = async (cancelar = false) => {
           await concessao.encerrar();
           // O daemon cancela a sessão do motor se havia lote em execução; a próxima
@@ -1012,14 +1171,28 @@ export function vigiarConfiguradorChatGPT({
           return !parou;
         };
         // O endereço vem do programa (o relay do vínculo), nunca da página.
-        const diario = [];
+        const diario = [], marcosNavegador = [];
+        const marcar = etapa => marcosNavegador.push({ etapa, em: new Date().toISOString() });
         const copia = await copiarIcone(icone);
         let conexaoAnterior;
         try { conexaoAnterior = JSON.parse(await readFile(join(statePath, RESULTADO_CONECTAR_NAVEGADOR), "utf8")); } catch {}
         const resultado = await configurarChatGPT({
           conexaoAnterior,
-          iniciarConfiguracao: sessao => concessao.iniciar(sessao),
-          garantirNavegador: () => conectarNavegador({
+          iniciarConfiguracao: async sessao => {
+            if (concessao.iniciada) concessao = novaConcessao();
+            concessao.iniciada = true;
+            marcar("inicio_configuracao");
+            try {
+              const encerrar = await concessao.iniciar(sessao);
+              marcar(encerrar ? "concessao_ativa" : "configuracao_manual");
+              return encerrar;
+            } catch (erro) {
+              marcar(faltaProvaDeAbertura(erro) ? "faltou_prova" : "inicio_recusado");
+              throw erro;
+            }
+          },
+          garantirNavegador: (opcoes) => conectarNavegador({
+            marcar, exigirProva: opcoes?.exigirProva,
             abrir: async (opcoes) => {
               await checkBrowserPermission();
               if (!(await seguir())) return false;
@@ -1041,7 +1214,6 @@ export function vigiarConfiguradorChatGPT({
             seguir, pausa: dormir,
             frente: pid => camada.trazerProcessoParaFrente?.(pid),
             faseNavegador: () => camada.lerFaseNavegador?.() ?? null,
-            mensagemSemNavegador: () => camada.mensagemSemNavegador?.(),
             ...(esperaMs !== undefined ? { esperaMs } : {}),
           }),
           consultarPrograma: async () => bridge.programa ? bridge.programa() : null,
@@ -1066,6 +1238,7 @@ export function vigiarConfiguradorChatGPT({
           estado: resultado.estado,
           mensagem: resultado.mensagem,
           passos: resultado.passos,
+          marcosNavegador,
           ...(resultado.abrirNavegador === true ? { abrirNavegador: true } : {}),
           feitas: [...feitas],
           data: new Date().toISOString(),
@@ -1086,6 +1259,21 @@ export function vigiarConfiguradorChatGPT({
     })();
     return track(work);
   }
+
+  // Um resultado «em andamento» deixado por um processo que morreu (atualização do programa,
+  // reinício do computador) prendia a janela: o Parar ficava cinza e nada recomeçava (VM,
+  // 05/12/2026). Este vigia acabou de nascer, então nada está rodando: o resultado vira «parado».
+  track((async () => {
+    let atual;
+    try { atual = JSON.parse(await readFile(resultadoFile, "utf8")); } catch { return; }
+    if (running || !atual || !EM_CURSO_CONFIGURAR.has(atual.estado)) return;
+    await gravarJsonAtomico(resultadoFile, {
+      ...(typeof atual.id === "string" ? { id: atual.id } : {}),
+      estado: ESTADOS.PARADO,
+      mensagem: MENSAGEM_REINICIOU,
+      data: new Date().toISOString(),
+    }, camada).catch(() => {});
+  })());
 
   const timer =
     intervalMs > 0
@@ -1136,14 +1324,16 @@ export function extensaoPadrao() {
 export async function conectarNavegador({
   executar,
   consultarPrograma,
-  automaticoMs = 30_000,
+  // 60 s: na VM (2 núcleos) o navegador reabrindo as abas do ChatGPT levou 48 s até a extensão se
+  // ligar ao programa; com 30 s o robô desistia da ligação automática (05/12/2026).
+  automaticoMs = 60_000,
+  exigirProva = false,
+  marcar,
   abrir,
   aviso,
   seguir = async () => true,
   // null: não há arquivo de estado (Linux, ou o Windows antes desta instalação) — segue como hoje.
   faseNavegador = () => null,
-  // Texto próprio do sistema quando falta o navegador (Linux sem Chromium); undefined usa o padrão.
-  mensagemSemNavegador = () => undefined,
   // Traz o navegador para a frente de novo quando o código do Permitir aparece (a janela do
   // Permitir nasce depois do navegador e, sem isso, fica atrás das outras: visto em Windows real).
   frente,
@@ -1189,9 +1379,13 @@ export async function conectarNavegador({
   inicial = await consultar();
   if (inicial?.conexoes > 1) return varios;
   const publicKey = typeof inicial?.publicKey === "string" ? inicial.publicKey : undefined;
+  if (exigirProva && !publicKey) return { estado: ESTADOS.PENDENTE, mensagem: "O navegador não confirmou a conexão. " + REABRIR_NAVEGADOR };
   const anteriores = new Set(Array.isArray(inicial?.sessoes) ? inicial.sessoes.map(s => s.id) : []);
   const provaAbertura = publicKey ? randomBytes(32).toString("base64url") : undefined;
-  if (provaAbertura) await consultar({ abertura: provaAbertura });
+  if (provaAbertura) {
+    marcar?.("registro_solicitado");
+    await consultar({ abertura: provaAbertura });
+  }
   if (!(await seguir())) return parado;
   const abertura = agora();
   let abriu = false;
@@ -1199,6 +1393,7 @@ export async function conectarNavegador({
   try {
     aberto = await abrir({ publicKey, abertura: provaAbertura });
     abriu = Boolean(aberto);
+    marcar?.("abertura_retornou");
   } catch {
     return { estado: ESTADOS.FALHOU, mensagem: "Não deu para preparar o navegador do TCF Raio. Feche o navegador e tente de novo." };
   }
@@ -1219,14 +1414,16 @@ export async function conectarNavegador({
     }
     return {
       estado: SEM_NAVEGADOR,
-      mensagem: (() => { try { return mensagemSemNavegador?.(); } catch { return undefined; } })() ??
-        "O navegador do TCF Raio não abriu: faltam arquivos do navegador ou da extensão. Instale novamente o TCF Raio e tente de novo.",
+      mensagem: "O navegador do TCF Raio não abriu: faltam arquivos do navegador ou da extensão. Instale novamente o TCF Raio e tente de novo.",
     };
   }
   if ((await consultar())?.conexoes > 1) return varios;
-  if (publicKey) await consultar({ renovarAntesDe: abertura });
+  if (publicKey) {
+    marcar?.("renovacao_solicitada");
+    await consultar({ renovarAntesDe: abertura });
+  }
   await pausa(Math.max(0, Math.min(primeiraPausaMs, limite - agora())));
-  const limiteAutomatico = Math.min(limite, abertura + automaticoMs);
+  const limiteAutomatico = exigirProva ? limite : Math.min(limite, abertura + automaticoMs);
   while (publicKey && consultarPrograma && agora() < limiteAutomatico) {
     if (!(await seguir())) return parado;
     const prova = await consultar();
@@ -1238,16 +1435,30 @@ export async function conectarNavegador({
       const sessao = prova.sessoes.find(s =>
         s?.viaArquivo === true && typeof s.browserId === "string" && typeof s.id === "string" && !anteriores.has(s.id) &&
         Number.isFinite(s.inicio) && s.inicio > abertura && s.inicio <= agora());
-      if (sessao) return { ...pronto, sessao, publicKey, aberturaEm: abertura };
+      if (sessao) {
+        marcar?.("prova_observada");
+        return { ...pronto, sessao, publicKey, aberturaEm: abertura };
+      }
     }
     await pausa(Math.max(0, Math.min(pausaMs, limiteAutomatico - agora())));
   }
+  if (exigirProva) return { estado: ESTADOS.PENDENTE, mensagem: "O navegador não confirmou a nova conexão. " + REABRIR_NAVEGADOR };
   await aviso?.({ estado: ESTADOS.PERMITIR, mensagem: "Confira o código no navegador do TCF Raio e clique em Permitir." });
   while (agora() < limite) {
     if (!(await seguir())) return parado;
     const antes = await consultar();
     if (!(await seguir())) return parado;
     if (antes?.conexoes > 1) return varios;
+    // A ligação automática pode chegar depois do prazo dela (navegador lento para abrir): a mesma
+    // prova da abertura continua valendo aqui, com as mesmas condições do laço automático.
+    const atrasada = publicKey && antes?.conexoes === 1 && antes.publicKey === publicKey && !antes.aguardandoPermitir && Array.isArray(antes.sessoes)
+      ? antes.sessoes.find(s => s?.viaArquivo === true && typeof s.browserId === "string" && typeof s.id === "string" && !anteriores.has(s.id) &&
+          Number.isFinite(s.inicio) && s.inicio > abertura && s.inicio <= agora())
+      : undefined;
+    if (atrasada) {
+      marcar?.("prova_observada");
+      return { ...pronto, sessao: atrasada, publicKey, aberturaEm: abertura };
+    }
     const r = antes?.conexoes === 1 ? await olhar() : { ok: false, saida: "" };
     // No caminho manual, a resposta confirma a conexão, sem afirmar prova da abertura.
     // Um Chrome pessoal pode responder enquanto o próprio ainda pede Permitir.
@@ -1371,7 +1582,6 @@ export function vigiarConectarNavegador({
                 return null;
               }
             },
-            mensagemSemNavegador: () => camada.mensagemSemNavegador?.(),
             aviso: (parcial) => gravar({ id, ...parcial }).catch(() => {}),
             agora: () => (closed ? Infinity : Date.now()),
             ...(esperaMs !== undefined ? { esperaMs } : {}),

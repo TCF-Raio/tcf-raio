@@ -8,6 +8,15 @@ import { servePermissions } from "./permissoes-ui.mjs";
 import { sistema } from "./sistema/index.mjs";
 
 const argv = process.argv.slice(2);
+// O programa roda sem console (wscript no Windows): o motivo de ter parado ou de não ter iniciado
+// fica numa linha em «agente-fim.txt» da pasta de estado, para o suporte. Só a mensagem, sem dados.
+async function registrarFim(texto) {
+  try {
+    const pasta = defaultStatePath();
+    await mkdir(pasta, { recursive: true, mode: 0o700 });
+    await writeFile(join(pasta, "agente-fim.txt"), new Date().toISOString() + " " + (argv[0] ?? "") + " " + String(texto).replace(/\s+/g, " ").slice(0, 300) + "\n", { mode: 0o600 });
+  } catch {}
+}
 if (sistema.suportado && sistema.nome === "windows" && argv[0] !== "--version") {
   try {
     await sistema.exigirTokenComum();
@@ -16,6 +25,7 @@ if (sistema.suportado && sistema.nome === "windows" && argv[0] !== "--version") 
     await sistema.protegerEstado(statePath);
   } catch (error) {
     console.error("TCF Raio: falha ao iniciar: " + error.message);
+    await registrarFim("falha ao iniciar: " + error.message);
     process.exit(1);
   }
 }
@@ -51,8 +61,9 @@ if (!sistema.suportado) {
         // A janela anterior (a de «Vincular computador», por exemplo) sai da tela antes da nova.
         await sistema.fecharJanelaAnterior?.(statePath);
         const janela = sistema.abrirJanela(page.url);
+        page.navegadorLancado();
         if (janela?.pid) await writeFile(join(statePath, janela.arquivo), String(janela.pid), { mode: 0o600 }).catch(() => {});
-      } else openWithXdg(page.url);
+      } else { openWithXdg(page.url); page.navegadorLancado(); }
     }
     await page.closed;
     // A página acabou (o X dela, ou ficou parada): a janela não fica morta na tela.
@@ -76,8 +87,10 @@ if (!sistema.suportado) {
     }
     const reason = await runAgent({ argv, statePath, signal: controller.signal });
     console.info("TCF Raio: encerrado (" + reason + ").");
+    await registrarFim("encerrado: " + reason);
   } catch (error) {
     console.error("TCF Raio: falha ao iniciar:", error?.message ?? error);
+    await registrarFim("falha: " + (error?.message ?? error));
     process.exitCode = 1;
   } finally {
     if (owner) await rm(pidFile, { force: true }).catch(() => {});

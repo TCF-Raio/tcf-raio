@@ -13,11 +13,18 @@ import { createHistory, createRecovery, redact, truncate } from "./history.mjs";
 import { registrarChamadaConcluida } from "./prova-chatgpt.mjs";
 import { quemFicaNaFrente, vigiarConectarNavegador, vigiarConfiguradorChatGPT } from "./configurador.mjs";
 import { browserSummary, createBrowserBridge, createBrowserTool } from "./navegador.mjs";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { RESTRICAO_ARQUIVOS, ferramentaRestritaPermitida } from "../../packages/protocol/publico.mjs";
 import { createPermissions, permissionsPageOpen } from "./permissoes.mjs";
 import { PROCESS_NOT_AVAILABLE, ToolError, createTools, createTopologyLock, describeError } from "./tools.mjs";
 import { sistema } from "./sistema/index.mjs";
 import { createProcesses } from "./processos.mjs";
 import { revogarRetomadas, varrerRetomadas } from "./projetos.mjs";
+
+// Marca do pedido em curso que veio da porta pública (ver permissoesDoPedido).
+const restricaoDoPedido = new AsyncLocalStorage();
+const RECUSA_RESTRITA =
+  "Destino protegido nesta conexão do TCF Raio (só arquivos): por aqui não se grava em lugares comuns que o computador ou um programa executa sozinho (por exemplo arquivos de início do terminal e da sessão, pastas de configuração e arquivos de programa; a lista depende do sistema). Escolha outro arquivo ou pasta.";
 
 export const FILE_TOOL_TIMEOUT_MS = 20_000;
 export const RECEIPT_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
@@ -281,6 +288,14 @@ export async function createFileAgent({
     ...(browser.setInterval !== undefined ? { setIntervalImpl: browser.setInterval } : {}),
     ...(browser.clearInterval !== undefined ? { clearIntervalImpl: browser.clearInterval } : {}),
   });
+  // Pedido que chega pela porta pública do relay (restricao «arquivos»): durante ele as permissões
+  // valem como se o Terminal estivesse desligado, mesmo que o dono o tenha ligado. Assim as escritas
+  // recusam o que roda sozinho (arquivos de inicialização, programas, tarefas do editor) e nenhuma
+  // ferramenta de terminal passa. A restrição só aperta: nunca libera o que o dono não liberou.
+  const permissoesDoPedido = async () => {
+    const rules = await permissions();
+    return restricaoDoPedido.getStore() ? { ...rules, terminal: false, somenteLocal: true } : rules;
+  };
   const baseTools = createTools({
     home,
     recovery,
@@ -292,7 +307,7 @@ export async function createFileAgent({
     ...(limits ? { limits } : {}),
     ...(searchEngine ? { searchEngine } : {}),
     ...(motorBusca ? { motorBusca } : {}),
-    permissions,
+    permissions: permissoesDoPedido,
     processes,
     statePath,
   });
@@ -400,6 +415,11 @@ export async function createFileAgent({
     const { id, tool, payload } = message;
     if (!validateFileCall(tool, payload))
       return { id, ok: false, error: "Ferramenta ou argumentos inválidos para esta versão do agente." };
+    // Restrição enviada pelo relay. Valor desconhecido ou ferramenta fora da lista: recusa (nunca
+    // executa «sem restrição» um pedido que veio marcado).
+    const restrita = message.restricao !== undefined;
+    if (restrita && (message.restricao !== RESTRICAO_ARQUIVOS || !ferramentaRestritaPermitida(tool, payload)))
+      return { id, ok: false, error: "Esta ação não está disponível nesta conexão do TCF Raio (só arquivos)." };
     if (camada.nome === "windows" && processNames.includes(tool)) return { id, ok: false, error: PROCESS_NOT_AVAILABLE };
     // A system whose tools are not ready refuses every action before anything else.
     if (camada.ferramentasLiberadas !== true) return { id, ok: false, error: SYSTEM_NOT_READY };
@@ -414,7 +434,8 @@ export async function createFileAgent({
       const fields = Object.fromEntries(
         Object.entries(payload).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
       );
-      const digest = createHash("sha256").update(JSON.stringify([tool, fields])).digest("hex");
+      // O recibo de um pedido restrito é outro: a mesma ação pedida pela porta completa não o reaproveita.
+      const digest = createHash("sha256").update(JSON.stringify(restrita ? [tool, fields, RESTRICAO_ARQUIVOS] : [tool, fields])).digest("hex");
       let previous;
       try {
         previous = JSON.parse(await readFile(file, "utf8"));
@@ -454,7 +475,9 @@ export async function createFileAgent({
       if (windowsClosed) controller.abort();
       inflight.add(id);
       const work = Promise.resolve()
-        .then(() => tools[tool](payload, { signal: controller.signal, id, digest }))
+        .then(() => restrita
+          ? restricaoDoPedido.run(true, () => tools[tool](payload, { signal: controller.signal, id, digest }))
+          : tools[tool](payload, { signal: controller.signal, id, digest }))
         .then(
           (result) => ({ ok: true, result }),
           (error) => {
@@ -463,7 +486,10 @@ export async function createFileAgent({
               ok: false,
               uncertain: error?.uncertain === true,
               blocked: Boolean(error?.blocked),
-              error: truncate(known ? error.message : "Falha ao executar " + tool + ": " + describeError(error), LIMITS.errorChars),
+              // Sob restrição, a recusa não manda ligar o terminal (isso não liberaria esta conexão).
+              error: truncate(restrita && error?.blocked && /^(Com o terminal desligado|O terminal está desligado)/.test(error.message)
+                ? RECUSA_RESTRITA
+                : known ? error.message : "Falha ao executar " + tool + ": " + describeError(error), LIMITS.errorChars),
             };
           },
         );

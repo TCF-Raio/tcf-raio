@@ -328,7 +328,7 @@ export function abrirJanela(url, { spawnImpl = spawn, env = process.env, existe 
   });
   if (!programa) return abrirEndereco(url);
   const perfil = join(env.XDG_DATA_HOME || join(homedir(), ".local/share"), "tcf-raio", PERFIL_DA_JANELA);
-  const child = spawnImpl(programa, ["--app=" + endereco.href, "--window-size=900,660", "--user-data-dir=" + perfil, "--no-first-run", "--no-default-browser-check", "--password-store=basic", "--disable-features=Translate", "--class=tcf-raio"], { stdio: "ignore", detached: true });
+  const child = spawnImpl(programa, ["--app=" + endereco.href, "--window-size=900,660", "--user-data-dir=" + perfil, "--no-first-run", "--no-default-browser-check", "--disable-features=Translate", "--class=tcf-raio"], { stdio: "ignore", detached: true });
   child.on("error", () => abrirEndereco(url));
   child.unref();
   return Number.isSafeInteger(child.pid) && child.pid > 0 ? { pid: child.pid, arquivo: PID_DA_JANELA } : undefined;
@@ -366,7 +366,7 @@ export function abrirNavegadorTcf({ extensao, publicKey, abertura, gravarProgram
   if (publicKey !== undefined) extensao = copiar({ extensao, perfil });
   renovar({ extensao, perfil });
   if (publicKey !== undefined) gravarPrograma({ extensao, publicKey, abertura });
-  const child = spawnImpl(programa, ["--user-data-dir=" + perfil, "--load-extension=" + extensao, "--no-first-run", "--no-default-browser-check", "--password-store=basic", ...SEM_CONGELAR, pagina], { stdio: "ignore", detached: true });
+  const child = spawnImpl(programa, ["--user-data-dir=" + perfil, "--load-extension=" + extensao, "--no-first-run", "--no-default-browser-check", ...SEM_CONGELAR, pagina], { stdio: "ignore", detached: true });
   // O erro de spawn chega no próximo ciclo; PID ausente nunca confirma abertura.
   let falhou = false;
   child.on("error", () => { falhou = true; });
@@ -376,22 +376,6 @@ export function abrirNavegadorTcf({ extensao, publicKey, abertura, gravarProgram
     child.unref();
     resolve(true);
   }));
-}
-
-/**
- * No Linux o TCF Raio usa o Chromium do sistema (o Chrome estável não carrega extensão por fora da
- * loja). Sem ele, reinstalar o TCF Raio não adianta: a mensagem diz o que instalar (03/12/2026).
- */
-export function mensagemSemNavegador({ existe = existsSync } = {}) {
-  const tem = (caminho) => {
-    try {
-      return existe(caminho);
-    } catch {
-      return false;
-    }
-  };
-  if (["/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"].some(tem)) return undefined;
-  return "O navegador do TCF Raio não abriu: falta o Chromium neste computador (o Google Chrome não serve para esta etapa). Abra o Terminal, rode «sudo snap install chromium» (ou «sudo apt install chromium») e clique de novo.";
 }
 
 export function gravarConfiguracaoNavegador({ tarefa, env = process.env, gravar = gravarConfiguracaoNaExtensao }) {

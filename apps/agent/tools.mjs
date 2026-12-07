@@ -661,6 +661,10 @@ export function createTools({
     const windowsRules = camada.nome === "windows" ? await permissions() : null;
     if (windowsRules?.pastas && windowsRules.pastas.every(dir => !/^[\\/]{2}/.test(dir)) && /^[\\/]{2}/.test(path))
       throw new ToolError(refusal.outside(path, windowsRules.pastas), { blocked: true });
+    // Pedido restrito a arquivos locais (porta pública): caminho de rede do Windows (\\servidor\pasta)
+    // é recusado antes de qualquer acesso, que poderia iniciar conexão e autenticação com outro servidor.
+    if (camada.nome === "windows" && windowsRules?.somenteLocal && /^[\\/]{2}/.test(path))
+      throw new ToolError("Esta conexão do TCF Raio recusa caminhos de rede UNC (\\\\servidor\\pasta): " + path, { blocked: true });
     const { blocked, readable } = await shield();
     const rules = windowsRules ?? await permissions();
     const real = await canonical(path);
@@ -1167,6 +1171,9 @@ export function createTools({
         }
       }
     }
+    // O destino passa pela guarda ANTES do primeiro acesso a ele (um caminho de rede recusado
+    // não chega a ser consultado); o destino final é conferido de novo logo abaixo.
+    await guardPath(target, { read: true });
     try {
       const existing = await stat(target);
       if (existing.isDirectory() && target !== source) target = join(target, basename(source));

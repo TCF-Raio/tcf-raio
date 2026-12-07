@@ -364,7 +364,14 @@ export function createBrowserBridge({
       const result = await Promise.race([promise, new Promise((_, reject) => {
         timer = setTimeout(() => reject(new ToolError("O navegador não confirmou a conexão a tempo.")), timeoutMs);
       })]);
-      if (result?.isError) throw new ToolError("Não deu para conferir a conexão do navegador.");
+      if (result?.isError) {
+        // O motivo vem do próprio daemon (textos fixos dele, nunca da página): mostrar ajuda a saber
+        // o que aconteceu (ex.: «O navegador está ocupado»), em vez de um aviso genérico.
+        const motivo = (Array.isArray(result.content) ? result.content : []).filter((p) => p?.type === "text" && typeof p.text === "string").map((p) => p.text).join(" ").replace(/\s+/g, " ").trim().slice(0, 200);
+        const erro = new ToolError("Não deu para conferir a conexão do navegador." + (motivo ? " (" + motivo + ")" : ""));
+        erro.ocupado = /ocupado/i.test(motivo);
+        throw erro;
+      }
       const prova = result?._meta?.["tcfraio/programa"];
       if (!prova || typeof prova.publicKey !== "string" || !Array.isArray(prova.sessoes)) throw new ToolError("O componente de navegador precisa ser atualizado.");
       return prova;

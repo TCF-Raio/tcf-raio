@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
 // Só o vigia do pedido da janela cria esta tarefa. A ferramenta navegador nunca recebe o nonce.
-export function criarConcessaoConfiguracao({ bridge, gravar, origemTcf, agora = Date.now }) {
+export function criarConcessaoConfiguracao({ bridge, gravar, origemTcf, agora = Date.now, esperasOcupado = 10, pausaOcupadoMs = 1500, esperar = (ms) => new Promise((ok) => setTimeout(ok, ms)) }) {
   const taskId = randomUUID(), nonce = randomBytes(32).toString("base64url");
   let active = false, started = false, ended = false, limpar, ending;
   const encerrar = () => {
@@ -42,7 +42,16 @@ export function criarConcessaoConfiguracao({ bridge, gravar, origemTcf, agora = 
       started = true;
       try {
         const { publicKey: _publicKey, ...registro } = tarefa;
-        const resposta = await bridge.programa({ configuracao: { action: "begin", ...registro } });
+        // O daemon recusa o começo enquanto ainda responde a um pedido anterior (por exemplo, a lista
+        // de abas da conexão, num navegador lento): espera um pouco e tenta de novo (VM, 05/12/2026).
+        let resposta;
+        for (let tentativa = 0; ; tentativa++) {
+          try { resposta = await bridge.programa({ configuracao: { action: "begin", ...registro } }); break; }
+          catch (erro) {
+            if (!erro?.ocupado || tentativa >= esperasOcupado || ended) throw erro;
+            await esperar(pausaOcupadoMs);
+          }
+        }
         // Um begin que terminou depois de Parar recebe outra revogação, nunca revive a tarefa.
         if (ended) ending = undefined;
         if (ended || resposta?.configuracao?.active !== true || resposta.configuracao.taskId !== taskId)

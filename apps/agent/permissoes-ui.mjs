@@ -13,6 +13,7 @@ import { lerChamadaConcluida, provaDestaTentativa } from "./prova-chatgpt.mjs";
 import { GUIA_PERMITIR_WEBP } from "./guia-imagens.mjs";
 import { PEDIDO_DECISAO_VINCULO, validPairingClaim } from "./pair.mjs";
 import { sistema } from "./sistema/index.mjs";
+import { medirJanela } from "./janela-tempos.mjs";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -33,8 +34,11 @@ import {
 } from "./configurador.mjs";
 import { PERMISSIONS_FILE, PermissionError, holdPageLock, readPermissions, savePermissions } from "./permissoes.mjs";
 
-// The page says it is still open every 20 s; without that for this long, it is closed.
+// Sem avisos por este prazo, confere operações e esperas do fluxo antes de fechar.
 const IDLE_MS = 150_000;
+const MAX_LIFETIME_MS = 30 * 60_000;
+const OPERACAO_EM_CURSO = new Set(["em_andamento", "em_andamento_etapa", "aguardando_avanco", "aguardando_permitir", "entrar_no_chatgpt"]);
+const ESPERA_CLIENTE = new Set(["pendente", "falhou", "parado", "aguardando_autorizar", "aguardando_aceite", "aguardando_teste", "sem_navegador"]);
 const MAX_BODY = 64 * 1024;
 const SUGGESTED = ["Documentos", "Documents", "Downloads", "Área de Trabalho", "Desktop", "Imagens", "Pictures", "Projetos", "Projects", "Vídeos", "Videos", "Músicas", "Music"];
 const HEADERS = {
@@ -81,13 +85,18 @@ export async function sameUser(socket, uid = process.getuid?.(), camada = sistem
 
 /**
  * Starts the page and resolves `{ url, origin, close(), closed }`. `closed` settles when
- * the owner finishes, the page stays idle for `idleMs`, or `signal` aborts.
+ * the owner finishes, no flow remains after `idleMs`, the absolute lifetime ends
+ * and no operation remains, or `signal` aborts.
  */
 export async function servePermissions({
   statePath,
   home,
   refused = [statePath],
   idleMs = IDLE_MS,
+  maxLifetimeMs = MAX_LIFETIME_MS,
+  plataforma = process.platform,
+  camada = sistema,
+  env = process.env,
   logo = defaultLogo(),
   port = 0,
   signal,
@@ -98,6 +107,17 @@ export async function servePermissions({
   // O instalador grava navegador-estado.json ao lado do programa. Nos testes, o logo aponta para essa pasta.
   tentarNavegador,
 }) {
+  const tempos = medirJanela(statePath, env);
+  // Aquece durante a aquisição da trava e o settle; nunca atrasa o lançamento do navegador.
+  const auxiliar = plataforma === "win32" && isSameUser === sameUser && camada.criarProvaDeConexao
+    ? camada.criarProvaDeConexao({env,onReady:() => tempos.marco("auxiliarPronto"),onProof:p => tempos.prova(p)}) : null;
+  const provarConexao = auxiliar ? socket => auxiliar.mesmoUsuarioDaConexao(socket) : async socket => {
+    const inicioMs = performance.now();
+    let aprovada = false;
+    try { aprovada = (await isSameUser(socket, undefined, camada)) === true; } catch {}
+    tempos.prova({inicioMs,duracaoMs:performance.now()-inicioMs,via:"avulsa",aprovada});
+    return aprovada;
+  };
   const file = join(statePath, PERMISSIONS_FILE);
   const programaDir = dirname(logo);
   // Quem fechou o PowerShell no meio do download deixa a fase parada em «baixando» para sempre: sem
@@ -120,13 +140,17 @@ export async function servePermissions({
   const pedirDeNovo = tentarNavegador ?? ((dir) => (typeof sistema.tentarBaixarNavegador === "function" ? sistema.tentarBaixarNavegador({ programa: dir }) === true : false));
   const entry = randomBytes(24).toString("hex"),
     session = randomBytes(24).toString("hex");
-  const lock = await holdPageLock(statePath);
+  let lock;
+  try { lock = await holdPageLock(statePath); }
+  catch (error) { auxiliar?.close(); await auxiliar?.closed; await tempos.close(); throw error; }
+  let closing = false;
   // Another page that took over the mark means this one is over.
-  const renew = () => lock.beat().then((mine) => mine || close(), () => {});
+  const renew = () => { if (!closing) return lock.beat().then((mine) => mine || close(), () => {}); };
   const beat = setInterval(renew, 30_000);
   beat.unref();
   let origin = "",
     idle,
+    absolute,
     finish,
     entered = false;
   const closed = new Promise((done) => (finish = done));
@@ -140,11 +164,10 @@ export async function servePermissions({
     // que o agente lê (arquivo ilegível, ou qualquer coisa que não seja um arquivo comum no
     // lugar dele, não libera nada; o formulário mostra o padrão só como ponto de partida).
     const { salvo, emVigor, ilegivel, marca } = await readPermissions(file);
-    const sugestoes = [];
-    for (const name of SUGGESTED) {
+    const sugestoes = (await Promise.all(SUGGESTED.map(async name => {
       const path = join(home, name);
-      if (await stat(path).then((info) => info.isDirectory(), () => false)) sugestoes.push({ nome: name, caminho: path });
-    }
+      return await stat(path).then((info) => info.isDirectory(), () => false) ? { nome: name, caminho: path } : null;
+    }))).filter(Boolean);
     // With an unreadable file the agent releases nothing: the summary says so, and the
     // form shows the default only as a starting point to save again.
     return { salvo, emVigor: { ...emVigor, pastas: emVigor.pastas && [...emVigor.pastas] }, ilegivel, sugestoes, pastaPessoal: home, marca };
@@ -220,9 +243,9 @@ export async function servePermissions({
       try { return JSON.parse(await readFile(join(statePath, arquivo), "utf8")); }
       catch { return null; }
     };
-    const navegador = await ler(RESULTADO_CONECTAR_NAVEGADOR);
-    const pedido = await ler(PEDIDO_CONFIGURAR_CHATGPT);
-    const resultado = await ler(RESULTADO_CONFIGURAR_CHATGPT);
+    const [navegador, pedido, resultado] = await Promise.all([
+      ler(RESULTADO_CONECTAR_NAVEGADOR), ler(PEDIDO_CONFIGURAR_CHATGPT), ler(RESULTADO_CONFIGURAR_CHATGPT),
+    ]);
     const id = pedido?.id ?? resultado?.id;
     const configuracao = typeof id === "string" && ID_PEDIDO.test(id)
       ? { id, ...await resultadoDoPedido(RESULTADO_CONFIGURAR_CHATGPT, id, true) } : null;
@@ -236,7 +259,8 @@ export async function servePermissions({
   const json = (res, status, value) => send(res, status, "application/json; charset=utf-8", JSON.stringify(value));
 
   const checked = new WeakMap();
-  let configuracaoSolicitada = null, atividade = 0;
+  const checking = new WeakMap();
+  let configuracaoSolicitada = null, navegadorSolicitado = null, vinculoSolicitado = false, atividade = 0, operacoes = 0, saiu = false;
   // Cada carregamento da tela tem um identificador; depois de «saindo», pedidos atrasados daquela
   // tela não renovam mais a trava (um recarregamento tem identificador novo e renova normalmente).
   // Cada janela da tela (id guardado na própria aba) e cada carregamento dela (geração que sobe a
@@ -246,35 +270,74 @@ export async function servePermissions({
     const m = /^([a-f0-9]{32}):([0-9]{1,9})$/.exec(String(req.headers["x-tcf-instancia"] ?? ""));
     return m ? { janela: m[1], geracao: Number(m[2]) } : null;
   };
+  const superada = (id) => {
+    const atual = id && janelas.get(id.janela);
+    return atual && (id.geracao < atual.geracao || (id.geracao === atual.geracao && !atual.ativa));
+  };
   const algumaAtiva = () => {
     const agora = Date.now();
     for (const j of janelas.values()) if (j.ativa && agora - j.visto < 10_000) return true;
     return false;
   };
-  async function verificarInatividade() {
+  const adiarTeto = () => { if (!closing) absolute = setTimeout(() => verificarInatividade(true).catch(adiarTeto), 250); };
+  async function verificarInatividade(teto = false) {
     const vez = atividade;
-    const progresso = (await progressoInicial()).progressoInicial;
-    if (closing || vez !== atividade) return;
+    const pedidoConfig = configuracaoSolicitada, pedidoNavegador = navegadorSolicitado;
+    const estado = await situacao();
+    const progresso = estado.progressoInicial;
+    let navegadorId = navegadorSolicitado;
+    if (!navegadorId) {
+      // Uma reabertura também pode estar acompanhando uma operação iniciada antes.
+      for (const arquivo of [PEDIDO_CONECTAR_NAVEGADOR, RESULTADO_CONECTAR_NAVEGADOR]) {
+        try { navegadorId = JSON.parse(await readFile(join(statePath, arquivo), "utf8"))?.id; } catch {}
+        if (typeof navegadorId === "string" && ID_PEDIDO.test(navegadorId)) break;
+        navegadorId = null;
+      }
+    }
+    const navegador = navegadorId ? await resultadoDoPedido(RESULTADO_CONECTAR_NAVEGADOR, navegadorId) : null;
+    const instalacao = await estadoDoNavegador();
+    if (closing || (!teto && vez !== atividade)) return;
+    // Sondagens não renovam o teto, mas uma operação criada durante estas leituras
+    // exige outra fotografia: o resultado antigo não descreve o pedido novo.
+    if (teto && (pedidoConfig !== configuracaoSolicitada || pedidoNavegador !== navegadorSolicitado)) return adiarTeto();
     const config = progresso?.configuracao;
     const aguardando = configuracaoSolicitada && config?.id !== configuracaoSolicitada;
     // Timers de uma janela em segundo plano podem ser suspensos pelo sistema.
-    // Só trabalho ativo mantém a trava; falhas continuam em disco para a reabertura.
-    if (aguardando || (config && ["em_andamento", "em_andamento_etapa", "aguardando_avanco", "aguardando_permitir", "entrar_no_chatgpt"].includes(config.estado))) return touch();
+    // Operações preservam a trava; esperas pelo cliente preservam a tela até ele sair.
+    // O teto não se renova; depois dele, operações adiam a saída até terminarem.
+    if (operacoes || aguardando || [config, navegador].some(p => OPERACAO_EM_CURSO.has(p?.estado)) ||
+        ["baixando", "verificando", "extraindo"].includes(instalacao?.fase)) return teto ? adiarTeto() : touch();
+    if (teto) return close();
+    if (entered && !saiu && ([config, navegador].some(p => ESPERA_CLIENTE.has(p?.estado)) || instalacao?.fase === "falhou" ||
+        (estado.primeirosPassos && (config?.estado === "funcionando" || navegador?.estado === "conectado")) ||
+        (vinculoSolicitado && !estado.vinculado) || estado.pendente || estado.confirmandoVinculo || estado.renovarCodigo)) return touch();
     close();
   }
   const touch = () => {
+    if (closing) return;
     atividade++;
     clearTimeout(idle);
     idle = setTimeout(verificarInatividade, idleMs);
     renew();
   };
   const server = createServer(async (req, res) => {
+    let operacao = false;
     try {
       // Só o mesmo usuário do sistema, e só pelo endereço local exato: um site que aponte
       // um nome próprio para 127.0.0.1 é recusado.
       // Só o "sim" fica guardado na conexão: uma prova que falhou (sistema lento, por exemplo)
       // é refeita no próximo pedido, e recarregar a página resolve.
-      if (!checked.get(req.socket) && (await isSameUser(req.socket))) checked.set(req.socket, true);
+      if (!checked.get(req.socket)) {
+        // Pedidos HTTP simultâneos no MESMO socket esperam a mesma prova. Nenhuma
+        // porta/endereço serve de chave e um resultado negativo não fica guardado.
+        let prova = checking.get(req.socket);
+        if (!prova) {
+          prova = Promise.resolve().then(() => provarConexao(req.socket)).catch(() => false).finally(() => checking.delete(req.socket));
+          checking.set(req.socket, prova);
+        }
+        if ((await prova) === true && !closing && !req.socket.destroyed) checked.set(req.socket, true);
+      }
+      if (closing || req.socket.destroyed) return res.destroy();
       if (!checked.get(req.socket) || req.headers.host !== new URL(origin).host)
         return send(res, 403, "text/html; charset=utf-8", REFUSED, { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" });
       const url = new URL(req.url, origin);
@@ -295,20 +358,27 @@ export async function servePermissions({
         const fresh = url.pathname === "/entrar" && !entered && same(url.searchParams.get("t") ?? "", entry);
         if (fresh) {
           entered = true;
+          saiu = false;
           touch();
         }
+        res.once("finish", () => tempos.marco("primeiroHtml"));
         return send(res, 200, "text/html; charset=utf-8", PAGE_FILLED.replace("<!--sessao-->", fresh ? '<meta name="tcf-sessao" content="' + session + '">' : ""));
       }
       // Tudo o que lê ou grava permissões exige o segredo da sessão no cabeçalho próprio.
       if (!same(String(req.headers["x-tcf-sessao"] ?? ""), session)) return json(res, 403, { erro: "Abra as configurações pelo menu «TCF Raio — Configurações»." });
+      if (!superada(instancia(req)) && ((req.method === "GET" && (req.headers.origin === undefined || req.headers.origin === origin)) ||
+          (req.method === "POST" && req.headers.origin === origin))) {
+        operacao = true;
+        operacoes++;
+      }
       const renovar = () => {
         const id = instancia(req);
         if (id) {
-          const atual = janelas.get(id.janela);
-          if (atual && (id.geracao < atual.geracao || (id.geracao === atual.geracao && !atual.ativa))) return;
+          if (superada(id)) return;
           if (janelas.size > 100) janelas.clear();
           janelas.set(id.janela, { geracao: id.geracao, ativa: true, visto: Date.now() });
         }
+        saiu = false;
         touch();
       };
       // Only a request that is valid as a whole keeps the page open.
@@ -322,7 +392,9 @@ export async function servePermissions({
         if (url.pathname === "/api/estado") {
           if (req.headers.origin !== undefined && req.headers.origin !== origin) return json(res, 403, { erro: "Pedido recusado." });
           renovar();
-          return json(res, 200, await situacao());
+          const estado = await situacao();
+          res.once("finish", () => tempos.marco("primeiroEstado"));
+          return json(res, 200, estado);
         }
         if (url.pathname === "/api/navegador") {
           if (req.headers.origin !== undefined && req.headers.origin !== origin) return json(res, 403, { erro: "Pedido recusado." });
@@ -379,6 +451,7 @@ export async function servePermissions({
         }
         // Outra janela ainda aberta (vista há menos de 10 s): o prazo normal continua valendo.
         if (algumaAtiva()) return;
+        saiu = true;
         clearTimeout(idle);
         idle = setTimeout(verificarInatividade, 1500);
         return;
@@ -402,6 +475,7 @@ export async function servePermissions({
         if (configurar) await rm(join(statePath, PRIMEIROS_PASSOS_FEITOS), { force: true });
         await gravarJsonAtomico(join(statePath, arquivo), { id, ...(configurar ? { inicio: Date.now() } : {}), ...(modo ? { modo } : {}), data: new Date().toISOString() });
         if (configurar) configuracaoSolicitada = id;
+        else navegadorSolicitado = id;
         renovar();
         return json(res, 200, { id });
       }
@@ -419,6 +493,7 @@ export async function servePermissions({
       if (url.pathname === "/api/vincular" || url.pathname === "/api/vinculo/ligar") {
         // O agente (que espera o vínculo) é quem abre o navegador: o endereço nunca vem da tela.
         await writeFile(join(statePath, url.pathname === "/api/vinculo/ligar" ? PEDIDO_LIGAR_COMPUTADOR : PEDIDO_VINCULAR), "", { mode: 0o600 });
+        vinculoSolicitado = true;
         renovar();
         return json(res, 200, await situacao());
       }
@@ -449,15 +524,29 @@ export async function servePermissions({
     } catch {
       if (!res.headersSent) json(res, 500, { erro: "Falha ao atender. Tente de novo." });
       else res.end();
+    } finally {
+      if (operacao) operacoes--;
     }
   });
-  let closing = false;
+  if (plataforma === "win32") {
+    // O aviso de presença vem a cada 20 s. O padrão de 5 s descartava o socket
+    // comprovado antes dele e cobrava outro PowerShell. A prova continua por socket.
+    server.keepAliveTimeout = 60_000;
+  }
   function close() {
     if (closing) return;
     closing = true;
     clearTimeout(idle);
+    clearTimeout(absolute);
     clearInterval(beat);
-    server.close(() => lock.release().then(finish));
+    signal?.removeEventListener("abort", close);
+    auxiliar?.close();
+    server.close(async () => {
+      await auxiliar?.closed;
+      await tempos.close();
+      await lock.release();
+      finish();
+    });
     server.closeAllConnections?.();
   }
   try {
@@ -467,16 +556,21 @@ export async function servePermissions({
     });
   } catch (error) {
     clearInterval(beat);
+    auxiliar?.close();
+    await auxiliar?.closed;
+    await tempos.close();
     await lock.release();
     throw error;
   }
+  tempos.marco("servidorOuvindo");
   if (settleMs > 0) await sleep(settleMs);
   origin = "http://127.0.0.1:" + server.address().port;
   idle = setTimeout(verificarInatividade, idleMs);
+  absolute = setTimeout(() => verificarInatividade(true).catch(adiarTeto), Math.min(maxLifetimeMs, MAX_LIFETIME_MS));
   signal?.addEventListener("abort", close, { once: true });
   // A stop asked while the page was still starting.
   if (signal?.aborted) close();
-  return { url: origin + "/entrar?t=" + entry, origin, close, closed };
+  return { url: origin + "/entrar?t=" + entry, origin, close, closed, navegadorLancado:() => tempos.marco("navegadorLancado") };
 }
 
 // Modo guiado do configurador: o que a tela pode mandar e o que ela pode ler.

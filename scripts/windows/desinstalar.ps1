@@ -24,10 +24,7 @@ foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name='node.exe'"))
     if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $sid) { continue }
     $current = Get-CimInstance Win32_Process -Filter ('ProcessId=' + [uint32]$process.ProcessId)
     if (!$current -or $current.CreationDate -ne $process.CreationDate -or $current.ExecutablePath -ine $runtime -or $current.CommandLine -ne $process.CommandLine) { continue }
-    # A saida de erro do taskkill (filho que ja terminou) aparecia em vermelho na tela do cliente
-    # durante a atualizacao (visto em 03/12/2026). Quem decide e o codigo de saida, logo abaixo.
-    $eapAntes = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID ([string]$process.ProcessId) /T /F 2>$null | Out-Null } finally { $ErrorActionPreference = $eapAntes }
+    & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID ([string]$process.ProcessId) /T /F | Out-Null
     # O agente abre janelas de navegador (a janela do TCF Raio e o navegador dele), que sao filhos
     # dele: o taskkill /T pode nao conseguir encerrar um filho protegido do navegador e devolver
     # erro mesmo com o agente ja parado. So e falha se o PROPRIO agente continuar vivo.
@@ -36,8 +33,7 @@ foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name='node.exe'"))
         # O numero do processo pode ter sido reaproveitado: so insiste se ainda for o MESMO agente.
         $again = Get-CimInstance Win32_Process -Filter ('ProcessId=' + [uint32]$process.ProcessId)
         if ($again -and $again.CreationDate -eq $process.CreationDate -and $again.ExecutablePath -ieq $runtime -and $again.CommandLine -eq $process.CommandLine) {
-            $ErrorActionPreference = 'Continue'
-            try { & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID ([string]$process.ProcessId) /F 2>$null | Out-Null } finally { $ErrorActionPreference = $eapAntes }
+            & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID ([string]$process.ProcessId) /F | Out-Null
             Start-Sleep -Milliseconds 800
             $again = Get-CimInstance Win32_Process -Filter ('ProcessId=' + [uint32]$process.ProcessId)
             if ($again -and $again.CreationDate -eq $process.CreationDate -and $again.ExecutablePath -ieq $runtime) { throw 'Nao foi possivel parar o agente. Nenhum arquivo foi removido.' }

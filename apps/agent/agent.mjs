@@ -1,5 +1,6 @@
 // Agente TCF Raio sem janelas: vincula uma vez pelo navegador e depois fica em
 // segundo plano, reconectando sozinho, até ser revogado no painel.
+import { RESTRICAO_ARQUIVOS } from "../../packages/protocol/publico.mjs";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
@@ -15,7 +16,7 @@ import { PEDIDO_VINCULAR, PEDIDO_LIGAR_COMPUTADOR } from "./configurador.mjs";
 import { exigirSistema, sistema } from "./sistema/index.mjs";
 import { MCP_URL, ORIGENS_RENOMEADAS } from "../../packages/protocol/conexao.mjs";
 
-export const VERSION = "0.4.10";
+export const VERSION = "0.4.11";
 const DEFAULT_TIMING = {
   pairPollMs: 2000,
   maxBrowserOpens: 3,
@@ -705,7 +706,8 @@ export async function runAgent(options = {}) {
           mcp.protocol = "wss:";
           const socket = connect(mcp.href, {
             // A versão vai junto: o relay pode exigir uma versão mínima (MIN_AGENT_VERSION).
-            headers: { Authorization: "Bearer " + proof, "X-TCF-Agent-Version": VERSION },
+            // O programa anuncia que sabe aplicar a restrição «só arquivos» da porta pública do relay.
+            headers: { Authorization: "Bearer " + proof, "X-TCF-Agent-Version": VERSION, "X-TCF-Agent-Restricao": RESTRICAO_ARQUIVOS },
             handshakeTimeout: 10_000,
             perMessageDeflate: false,
             maxPayload: 1024 * 1024,
