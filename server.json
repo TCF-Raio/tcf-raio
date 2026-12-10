@@ -1,0 +1,25 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.TCF-Raio/tcf-raio",
+  "title": "TCF Raio",
+  "description": "ChatGPT works on your own computer: files, terminal, code and browser on Linux and Windows.",
+  "version": "0.4.13",
+  "websiteUrl": "https://tcfraio.com.br",
+  "repository": {
+    "url": "https://github.com/TCF-Raio/tcf-raio",
+    "source": "github"
+  },
+  "icons": [
+    {
+      "src": "https://tcfraio.com.br/logo.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://relay.tcfraio.com.br/mcp"
+    }
+  ]
+}

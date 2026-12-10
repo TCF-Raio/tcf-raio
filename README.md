@@ -2,6 +2,10 @@
 
 <a href="https://tcfraio.com.br"><img src="docs/img/capa.png" alt="TCF Raio. Peça no ChatGPT. Ele faz no seu computador." width="100%"></a>
 
+<br>
+
+**Português** · [English](README.en.md)
+
 <br><br>
 
 <a href="#-instalar"><img src="docs/img/bt-instalar.svg" alt="Instalar agora" height="44"></a>&nbsp;
