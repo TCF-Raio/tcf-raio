@@ -14,7 +14,9 @@ espera=0
 while [ -d "$HOME/Library/Application Support/TCF Raio/instalacao.lock.d" ]; do
   [ "${1:-}" = --segundo-plano ] || { echo 'TCF Raio: instalação em andamento.' >&2; exit 0; }
   espera=$((espera + 1))
-  [ "$espera" -lt 200 ] || { echo 'TCF Raio: instalação ainda ocupada; início adiado.' >&2; exit 0; }
+  # Saída diferente de zero: o launchd (KeepAlive SuccessfulExit=false) tenta de novo em 10 s. Com 0 o agente
+  # ficava parado até o próximo login.
+  [ "$espera" -lt 200 ] || { echo 'TCF Raio: instalação ainda ocupada; nova tentativa em instantes.' >&2; exit 75; }
   /bin/sleep 0.1
 done
 [ ! -L "$state" ] && [ ! -L "$lock" ] || exit 1

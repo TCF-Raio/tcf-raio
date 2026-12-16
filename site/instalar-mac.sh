@@ -93,13 +93,18 @@ main() {
   /bin/sh "$TCF_RAIO_TMP/TCF Raio/instalar.sh" </dev/null
 
   if [ "$iniciar" = 1 ]; then
-    # O LaunchAgent já subiu o agente; abrir o app pede a janela de vincular este Mac.
-    open "$HOME/Applications/TCF Raio.app" >/dev/null 2>&1 ||
-      printf 'Abra «TCF Raio» na pasta Aplicativos da sua pasta pessoal.\n'
+    # Sem vínculo, o próprio agente (LaunchAgent) abre a janela «Ligar este computador», como no Linux. Abrir o
+    # app nesse momento fazia a 2ª instância abrir o site («Entrar ou criar conta») no navegador antes da janela
+    # (Mac do GitHub, 16/12). Com vínculo (atualização) o agente religa em silêncio: aí abrir o app mostra a janela.
+    local vinculo="$HOME/Library/Application Support/TCF Raio/estado/vinculo.json"
+    if [ -s "$vinculo" ] && ! grep -q '"verification"' "$vinculo" 2>/dev/null; then
+      open "$HOME/Applications/TCF Raio.app" >/dev/null 2>&1 ||
+        printf 'Abra «TCF Raio» na pasta Aplicativos da sua pasta pessoal.\n'
+    fi
   fi
 
   printf '\nPronto: o TCF Raio está instalado no seu usuário.\n'
-  printf '1. Confirme este Mac no navegador. Se ele não abrir, abra «TCF Raio» em Aplicativos (na sua pasta pessoal).\n'
+  printf '1. Na janela do TCF Raio, clique em «Ligar este computador». Se ela não aparecer, abra «TCF Raio» em Aplicativos (na sua pasta pessoal).\n'
   printf '2. Conecte no ChatGPT: %s/#conectar\n' "$origem"
   printf '3. Se o Mac pedir acesso a Documentos, Mesa ou Downloads, clique em «Permitir» só se quiser que o TCF Raio use essas pastas.\n'
 }

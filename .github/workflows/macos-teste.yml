@@ -118,14 +118,23 @@ jobs:
         continue-on-error: true
         run: |
           bash ci-mac/provas.sh foto 01-logo-apos-instalar
-          sleep 10; bash ci-mac/provas.sh foto 02-10s
+          # Tempo até a janela do TCF Raio aparecer na tela (e se o navegador abriu antes dela).
+          for i in $(seq 1 45); do
+            "$JANELAS" > "$RUNNER_TEMP/j.txt" 2>&1
+            if grep -q $'\t"TCF Raio"\t' "$RUNNER_TEMP/j.txt"; then echo "janela TCF Raio na tela ~$((i*2)) s depois do fim do instalador" | tee "$PROVAS/tempo-ate-janela.txt"; bash ci-mac/provas.sh foto 01b-janela-apareceu; break; fi
+            sleep 2
+          done
+          grep -E 'Safari|Chrome' "$RUNNER_TEMP/j.txt" | tee -a "$PROVAS/tempo-ate-janela.txt" || echo 'nenhum navegador na tela' | tee -a "$PROVAS/tempo-ate-janela.txt"
+          bash ci-mac/provas.sh foto 02-10s
           bash ci-mac/provas.sh processos 02-10s
           sleep 20; bash ci-mac/provas.sh foto 03-30s
           sleep 30; bash ci-mac/provas.sh foto 04-60s
           bash ci-mac/provas.sh processos 04-60s
           bash ci-mac/provas.sh estado 04-60s
           vidro="$HOME/Library/Application Support/TCF Raio/vidro/electron"
-          { echo '### codesign do Electron.app (vidro)'; /usr/bin/codesign --verify --deep --strict --verbose=2 "$vidro/Electron.app" 2>&1; echo "código $?";
+          { echo '### codesign do Electron.app (vidro)'; /usr/bin/codesign --verify --deep --strict --verbose=2 "$vidro/Electron.app" 2>&1; echo "código $? (informativo: o zip oficial do Electron não traz assinatura Developer ID)";
+            /usr/sbin/spctl --assess --type execute -vv "$vidro/Electron.app" 2>&1; echo "spctl código $?";
+            /usr/bin/xattr -lr "$vidro/Electron.app" 2>/dev/null | grep -c quarantine | sed 's/^/arquivos com quarentena: /';
             /usr/bin/codesign -dv "$vidro/Electron.app" 2>&1 | head -8; /usr/bin/lipo -archs "$vidro/Electron.app/Contents/MacOS/Electron" 2>&1;
             cat "$vidro/tcf-runtime.txt" 2>&1; echo;
             echo '### versão'; lib="$HOME/Library/Application Support/TCF Raio/programa"; "$lib/node" "$lib/desktop.mjs" --version; "$lib/tcf-raio-agent" --version;
@@ -154,6 +163,10 @@ jobs:
           sleep 25; bash ci-mac/provas.sh foto 07-apos-religar
           bash ci-mac/provas.sh processos 07-apos-religar
           bash ci-mac/provas.sh estado 07-apos-religar
+          # A pessoa clica no ícone depois de religar: a janela deve voltar.
+          open "$HOME/Applications/TCF Raio.app"; echo "open: $?"
+          sleep 15; bash ci-mac/provas.sh foto 07b-icone-depois-de-religar
+          bash ci-mac/provas.sh processos 07b-icone-depois-de-religar
 
       - name: f1) Instalar de novo por cima (2ª vez)
         if: always()

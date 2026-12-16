@@ -358,9 +358,14 @@ for navegador in 'Google/Chrome' 'Google/Chrome Beta' 'Google/Chrome Dev' 'Googl
   /bin/cp "$work/nativo.json" "$work/nativo.novo"
   tcf_trocar "$work/nativo.novo" "$dados/NativeMessagingHosts/$native_name"
 done
-"$launchctl_cmd" bootstrap "$dominio" "$plist"
-sucesso=1
 # A nova versão tenta o vidro de novo. A marca é estado/vidro-falhou (permissoes-ui, marcaFalhaVidro).
 # Subshell sem a armadilha de saída: nada do vidro (nem a limpeza da marca) desfaz a instalação ou derruba o set -e.
+# ANTES de ligar o agente (como no Linux): o launchd o inicia na hora, e com o vidro ainda baixando ele abria a
+# janela comum, ou desistia de esperar a instalação (20 s) numa internet lenta.
 (trap - EXIT HUP INT TERM; set +e; /bin/rm -f "$state/vidro-falhou" 2>/dev/null; tcf_vidro) || true
+# A primeira partida depois de instalar oferece o vínculo, mesmo depois de um desvínculo (como no Linux):
+# sem isto, reinstalar na mesma sessão não mostrava a janela (pareamento.json com «oferecido»).
+/bin/rm -f "$state/pareamento.json" "$state/reabrir-vinculo"
+"$launchctl_cmd" bootstrap "$dominio" "$plist"
+sucesso=1
 printf '%s\n' 'TCF Raio instalado por usuário. Vínculo e permissões preservados.'

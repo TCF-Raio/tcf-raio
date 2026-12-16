@@ -22,6 +22,9 @@ const { join } = require("node:path");
 
 // Mac: material do vidro, foco real, Spaces e tela cheia ainda exigem homologação no macOS.
 const MAC = process.platform === "darwin";
+// Mac: sem nome próprio os itens do menu do app dizem «Electron» («Sair de Electron»). O perfil vem do
+// --user-data-dir, então o nome não muda pasta nenhuma. (O título em negrito da barra vem do Info.plist do runtime.)
+if (MAC) try { app.setName?.("TCF Raio"); } catch {}
 const endereco = process.argv.find((a) => /^http:\/\/127\.0\.0\.1:\d+\//.test(a));
 if (!endereco) { console.error("Faltou o endereço local da janela."); process.exit(2); }
 // Sem trava de instância única (como no Linux): cada página local sobe a própria janela e a antiga fecha quando
