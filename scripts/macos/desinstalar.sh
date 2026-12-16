@@ -127,22 +127,32 @@ tcf_recuperar_instalacao() {
   return 0
 }
 
-tcf_supervisor_vivo() {
-  case "$1" in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$1" 2>/dev/null || return 1
-  comando=$(tcf_ps -p "$1" -o args= 2>/dev/null) || return 1
-  case "$comando" in *"$lib/tcf-raio-agent --supervisionado"*|*"$app/Contents/MacOS/tcf-raio-agent --supervisionado"*) return 0 ;; esac
-  return 1
+# Supervisores desta instalação pelo ps (LC_ALL=C): também os que ficaram sem o lockf (o lockf(1) do macOS solta a
+# trava se ele próprio morrer, mesmo com o filho vivo — igual ao flock -o do Linux).
+tcf_supervisores() {
+  tcf_sv_saida=$(tcf_ps -axo pid=,args= 2>/dev/null) || return 0
+  while IFS= read -r tcf_sv_linha; do
+    tcf_sv_linha=${tcf_sv_linha#"${tcf_sv_linha%%[! ]*}"}
+    tcf_sv_pid=${tcf_sv_linha%% *}
+    case "$tcf_sv_pid" in ''|*[!0-9]*) continue ;; esac
+    [ "$tcf_sv_pid" != "$$" ] || continue
+    case "${tcf_sv_linha#* }" in
+      # Só o próprio supervisor («/bin/sh <lançador> --supervisionado»), nunca o lockf que o chamou.
+      "/bin/sh $lib/tcf-raio-agent --supervisionado"*|"/bin/sh $app/Contents/MacOS/tcf-raio-agent --supervisionado"*) printf '%s ' "$tcf_sv_pid" ;;
+    esac
+  done <<FIM
+$tcf_sv_saida
+FIM
+  return 0
 }
 
 tcf_parar() {
   # O do launchd: bootout. O aberto pelo ícone (fora do launchd): SIGTERM no supervisor, conferido pela linha de comando.
   "$launchctl_cmd" bootout "$dominio" "$plist" >/dev/null 2>&1 || :
   tentativa=0
-  while ! tcf_trava_livre "$trava_instancia"; do
+  while ! tcf_trava_livre "$trava_instancia" || [ -n "$(tcf_supervisores)" ]; do
     if [ $((tentativa % 20)) = 0 ]; then
-      pid=$(/bin/cat "$state/supervisor.pid" 2>/dev/null) || pid=
-      if tcf_supervisor_vivo "$pid"; then kill -TERM "$pid" 2>/dev/null || :; fi
+      for pid in $(tcf_supervisores); do kill -TERM "$pid" 2>/dev/null || :; done
     fi
     tentativa=$((tentativa + 1))
     [ "$tentativa" -lt 60 ] || { tcf_erro 'O TCF Raio continua ligado (a trava de instância não foi solta); nada será trocado ou removido.'; return 1; }

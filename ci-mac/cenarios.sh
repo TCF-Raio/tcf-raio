@@ -50,9 +50,11 @@ a)
   pegou=0
   for _ in $(seq 1 1200); do
     if grep -q 'Baixando a janela' "$PROVAS/cenario-a-1.log"; then
-      sh_pid=$(pgrep -f 'TCF Raio/instalar.sh' | head -1)
-      curl_pid=$(pgrep -f 'electron-v.*darwin.*zip' | head -1)
+      # Como uma queda de energia: TODOS morrem juntos (lockf, o instalar.sh sob ele, o curl e o comando do site).
+      sh_pid=$(pgrep -f 'TCF Raio/instalar.sh' | tr '\n' ' ')
+      curl_pid=$(pgrep -f 'electron-v.*darwin.*zip' | tr '\n' ' ')
       kill -9 $sh_pid $curl_pid "$pai" 2>/dev/null && pegou=1
+      echo "kill -9: instalador=[$sh_pid] curl=[$curl_pid] site=$pai" >>"$PROVAS/cenario-a-1.log"
       break
     fi
     kill -0 "$pai" 2>/dev/null || break
