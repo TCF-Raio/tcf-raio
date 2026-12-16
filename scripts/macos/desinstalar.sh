@@ -100,15 +100,26 @@ tcf_fechar_janelas() {
   tcf_j_vidro="$base/vidro/electron/Electron.app/Contents/MacOS/Electron"
   tcf_j_pagina="$lib/node $lib/desktop.mjs --permissoes"
   tcf_j_lista=$("$ps_cmd" -axo pid=,args= 2>/dev/null) || return 0
-  printf '%s\n' "$tcf_j_lista" | while IFS= read -r tcf_j_linha; do
+  tcf_j_pids=$(printf '%s\n' "$tcf_j_lista" | while IFS= read -r tcf_j_linha; do
     tcf_j_linha=${tcf_j_linha#"${tcf_j_linha%%[! ]*}"}
     tcf_j_pid=${tcf_j_linha%% *}
     tcf_j_cmd=${tcf_j_linha#* }
     case "$tcf_j_pid" in ''|*[!0-9]*) continue ;; esac
     [ "$tcf_j_pid" != "$$" ] || continue
     case "$tcf_j_cmd" in
-      "$tcf_j_vidro"|"$tcf_j_vidro "*|"$tcf_j_pagina"|"$tcf_j_pagina "*) kill -TERM "$tcf_j_pid" 2>/dev/null || : ;;
+      "$tcf_j_vidro"|"$tcf_j_vidro "*|"$tcf_j_pagina"|"$tcf_j_pagina "*) printf '%s ' "$tcf_j_pid" ;;
     esac
+  done)
+  [ -n "$tcf_j_pids" ] || return 0
+  for tcf_j_pid in $tcf_j_pids; do kill -TERM "$tcf_j_pid" 2>/dev/null || :; done
+  # Espera saírem (até 5 s): o Electron grava o perfil ao fechar e recriava vidro/perfil depois do rm.
+  tcf_j_espera=0
+  while [ "$tcf_j_espera" -lt 50 ]; do
+    tcf_j_vivos=0
+    for tcf_j_pid in $tcf_j_pids; do kill -0 "$tcf_j_pid" 2>/dev/null && tcf_j_vivos=1; done
+    [ "$tcf_j_vivos" = 1 ] || break
+    tcf_j_espera=$((tcf_j_espera + 1))
+    "$sleep_cmd" 0.1
   done
   return 0
 }
