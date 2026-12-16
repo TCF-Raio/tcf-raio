@@ -1,0 +1,5 @@
+#!/bin/sh
+# A saída padrão pertence exclusivamente ao protocolo Native Messaging.
+lib="$HOME/Library/Application Support/TCF Raio/programa"
+unset NODE_OPTIONS NODE_PATH
+exec "$lib/node" "$lib/navegador-nativo.mjs" "$@"

@@ -1,0 +1,199 @@
+name: Mac de verdade (teste)
+
+# Teste da versão Mac do TCF Raio num Mac do GitHub (repositório público: minutos grátis).
+# Ramo órfão com um retrato do código do cliente (ORIGEM-RETRATO.txt); package.json reduzido às 4
+# dependências do build (jose, ws, typescript, esbuild). Roda só em push neste ramo. Sem segredos. Instala como o cliente: comando do site (instalar-mac.sh)
+# servido por um servidor HTTP local, no HOME real do runner, e guarda fotos da tela e registros.
+on:
+  push:
+    branches: [macos-teste]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-teste-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        # Sem -e: um comando de prova que falha não esconde as provas seguintes (os passos de build usam set -e).
+        shell: bash --noprofile --norc {0}
+    env:
+      TCF_ARCH: ${{ matrix.arch }}
+      TCF_DESKTOP_AUTH_ORIGIN: https://tcfraio.com.br
+      PORTA: '8765'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Node 24 (só para compilar o componente do navegador)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Guardar caminho do Node 24
+        run: echo "NODE24=$(dirname "$(command -v node)")" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: a) Ambiente e sonda real
+        continue-on-error: true
+        run: |
+          set -x
+          echo "PROVAS=$RUNNER_TEMP/provas-$TCF_ARCH" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/provas-$TCF_ARCH"
+          P="$RUNNER_TEMP/provas-$TCF_ARCH"
+          { /usr/bin/sw_vers; /usr/bin/uname -a; /usr/bin/uname -m; node -v; echo "HOME=$HOME"; id;
+            /usr/sbin/sysctl -n sysctl.proc_translated 2>/dev/null || echo 'proc_translated: indisponível';
+            /bin/bash --version | head -1; /usr/sbin/system_profiler SPDisplaysDataType 2>/dev/null | head -30;
+            /bin/launchctl print "gui/$(id -u)" 2>&1 | head -5; } 2>&1 | tee "$P/ambiente.txt"
+          node scripts/macos/sonda-real.mjs > "$P/sonda-real.json" 2> "$P/sonda-real.err"; echo "sonda: código $?"; cat "$P/sonda-real.json"; cat "$P/sonda-real.err"
+          swiftc -O ci-mac/janelas.swift -o "$RUNNER_TEMP/janelas" && echo "JANELAS=$RUNNER_TEMP/janelas" >> "$GITHUB_ENV"
+
+      - name: Foto antes de instalar
+        if: always()
+        continue-on-error: true
+        run: bash ci-mac/provas.sh foto 00-antes
+
+      - run: set -e; npm ci
+
+      - name: b1) Compilar componente do navegador
+        run: /bin/bash scripts/build-navegador.sh
+
+      - name: b2) Node oficial (SHA-256 conferido)
+        run: |
+          set -euo pipefail
+          versao=$(tr -d '\r\n' < .nvmrc)
+          pasta="$RUNNER_TEMP/node-oficial-$TCF_ARCH"; mkdir -p "$pasta"
+          nome="node-v$versao-darwin-$TCF_ARCH.tar.gz"; base="https://nodejs.org/dist/v$versao"
+          curl --fail -sS -L --proto '=https' --tlsv1.2 "$base/$nome" -o "$pasta/$nome"
+          curl --fail -sS -L --proto '=https' --tlsv1.2 "$base/SHASUMS256.txt" -o "$pasta/SHASUMS256.txt"
+          (cd "$pasta" && awk -v n="$nome" '$2 == n' SHASUMS256.txt > sel.sha256 && test "$(wc -l < sel.sha256 | tr -d ' ')" = 1 && shasum -a 256 -c sel.sha256)
+          echo "TCF_NODE_MACOS_TARBALL=$pasta/$nome" >> "$GITHUB_ENV"
+          echo "TCF_NODE_SHASUMS=$pasta/SHASUMS256.txt" >> "$GITHUB_ENV"
+
+      - name: b3) Empacotar (origem real https://tcfraio.com.br)
+        run: |
+          set -euo pipefail
+          /bin/bash scripts/build-agent-macos.sh "darwin-$TCF_ARCH" dist/macos
+          ls -la dist/macos
+          cat dist/macos/*.sha256
+          # O site serve o pacote com o nome «latest»; o .sha256 ao lado, como o instalar-mac.sh espera.
+          site="$RUNNER_TEMP/site"; mkdir -p "$site/download"
+          pacote=$(ls dist/macos/TCF-Raio-*-darwin-$TCF_ARCH-experimental.tar.gz)
+          cp "$pacote" "$site/download/tcf-raio-macos-$TCF_ARCH-latest.tar.gz"
+          (cd "$site/download" && shasum -a 256 "tcf-raio-macos-$TCF_ARCH-latest.tar.gz" > "tcf-raio-macos-$TCF_ARCH-latest.tar.gz.sha256")
+          cp site/instalar-mac.sh "$site/instalar-mac.sh"
+          cd "$site" && nohup python3 -m http.server "$PORTA" --bind 127.0.0.1 > "$RUNNER_TEMP/http.log" 2>&1 &
+          sleep 2; curl -fsSI "http://127.0.0.1:$PORTA/instalar-mac.sh" | head -1
+
+      - name: c) Instalar como o cliente (curl … | bash), HOME real
+        id: instalar
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          inicio=$(date +%s)
+          curl -fsSL "http://127.0.0.1:$PORTA/instalar-mac.sh" | TCF_RAIO_ORIGEM="http://127.0.0.1:$PORTA" bash 2>&1 | tee "$PROVAS/instalar-1.log"
+          codigo=${PIPESTATUS[1]}
+          echo "código de saída do instalador: $codigo; duração $(( $(date +%s) - inicio )) s" | tee -a "$PROVAS/instalar-1.log"
+          exit "$codigo"
+
+      - name: d) Provas logo após instalar
+        if: always()
+        continue-on-error: true
+        run: |
+          bash ci-mac/provas.sh foto 01-logo-apos-instalar
+          sleep 10; bash ci-mac/provas.sh foto 02-10s
+          bash ci-mac/provas.sh processos 02-10s
+          sleep 20; bash ci-mac/provas.sh foto 03-30s
+          sleep 30; bash ci-mac/provas.sh foto 04-60s
+          bash ci-mac/provas.sh processos 04-60s
+          bash ci-mac/provas.sh estado 04-60s
+          vidro="$HOME/Library/Application Support/TCF Raio/vidro/electron"
+          { echo '### codesign do Electron.app (vidro)'; /usr/bin/codesign --verify --deep --strict --verbose=2 "$vidro/Electron.app" 2>&1; echo "código $?";
+            /usr/bin/codesign -dv "$vidro/Electron.app" 2>&1 | head -8; /usr/bin/lipo -archs "$vidro/Electron.app/Contents/MacOS/Electron" 2>&1;
+            cat "$vidro/tcf-runtime.txt" 2>&1; echo;
+            echo '### versão'; lib="$HOME/Library/Application Support/TCF Raio/programa"; "$lib/node" "$lib/desktop.mjs" --version; "$lib/tcf-raio-agent" --version;
+            /usr/bin/codesign --verify --verbose "$lib/node" 2>&1; /usr/bin/lipo -archs "$lib/node";
+            /usr/bin/plutil -p "$HOME/Applications/TCF Raio.app/Contents/Info.plist"; } 2>&1 | tee "$PROVAS/codesign-versao.txt"
+          (/usr/sbin/screencapture -x -v -V 12 "$PROVAS/video-apos-instalar.mov" > "$PROVAS/video.err" 2>&1 || echo "vídeo falhou: $(cat "$PROVAS/video.err")") &
+          sleep 15; ls -la "$PROVAS"/*.mov 2>/dev/null || true
+
+      - name: e1) Abrir pelo ícone (open TCF Raio.app)
+        if: always()
+        continue-on-error: true
+        run: |
+          open "$HOME/Applications/TCF Raio.app"; echo "open: $?"
+          sleep 12; bash ci-mac/provas.sh foto 05-apos-abrir-icone
+          bash ci-mac/provas.sh processos 05-apos-abrir-icone
+
+      - name: e2) Fechar a janela e religar o agente pelo LaunchAgent (novo login simulado)
+        if: always()
+        continue-on-error: true
+        run: |
+          # Fechar: a página local das Configurações termina e a janela de vidro fecha junto (observa o PID).
+          pgrep -fl 'desktop.mjs --permissoes' || echo 'nenhuma página de Configurações rodando'
+          pkill -TERM -f 'desktop.mjs --permissoes' || true
+          sleep 6; bash ci-mac/provas.sh foto 06-janela-fechada
+          /bin/launchctl kickstart -k "gui/$(id -u)/br.com.tcfraio.agente"; echo "kickstart: $?"
+          sleep 25; bash ci-mac/provas.sh foto 07-apos-religar
+          bash ci-mac/provas.sh processos 07-apos-religar
+          bash ci-mac/provas.sh estado 07-apos-religar
+
+      - name: f1) Instalar de novo por cima (2ª vez)
+        if: always()
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          ls -la "$HOME/Library/Application Support/TCF Raio/estado" > "$PROVAS/estado-antes-2a.txt" 2>&1
+          inicio=$(date +%s)
+          curl -fsSL "http://127.0.0.1:$PORTA/instalar-mac.sh" | TCF_RAIO_ORIGEM="http://127.0.0.1:$PORTA" bash 2>&1 | tee "$PROVAS/instalar-2.log"
+          codigo=${PIPESTATUS[1]}
+          echo "código de saída do instalador (2ª): $codigo; duração $(( $(date +%s) - inicio )) s" | tee -a "$PROVAS/instalar-2.log"
+          ls -la "$HOME/Library/Application Support/TCF Raio/estado" > "$PROVAS/estado-depois-2a.txt" 2>&1
+          diff <(awk '{print $NF}' "$PROVAS/estado-antes-2a.txt" | sort) <(awk '{print $NF}' "$PROVAS/estado-depois-2a.txt" | sort) && echo 'mesmos arquivos de estado'
+          sleep 15; bash ci-mac/provas.sh foto 08-apos-2a-instalacao
+          bash ci-mac/provas.sh processos 08-apos-2a-instalacao
+          bash ci-mac/provas.sh estado 08-apos-2a-instalacao
+
+      - name: f2) Desinstalar (comando das instruções) e ver o que sobra
+        if: always()
+        continue-on-error: true
+        run: |
+          /bin/sh "$HOME/Library/Application Support/TCF Raio/programa/desinstalar.sh" 2>&1 | tee "$PROVAS/desinstalar.log"
+          echo "código: ${PIPESTATUS[0]}" | tee -a "$PROVAS/desinstalar.log"
+          sleep 5; bash ci-mac/provas.sh foto 09-apos-desinstalar
+          bash ci-mac/provas.sh processos 09-apos-desinstalar
+          bash ci-mac/provas.sh estado 09-apos-desinstalar
+
+      - name: g) Pacote e sha256 nas provas
+        if: always()
+        continue-on-error: true
+        run: |
+          cp dist/macos/* "$PROVAS/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/http.log" "$PROVAS/" 2>/dev/null || true
+          ls -la "$PROVAS"
+
+      - name: Guardar provas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: provas-mac-${{ matrix.arch }}
+          path: ${{ env.PROVAS }}
+          if-no-files-found: warn
+          retention-days: 7

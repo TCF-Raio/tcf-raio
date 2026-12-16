@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>br.com.tcfraio.app</string>
+  <key>CFBundleName</key><string>TCF Raio</string>
+  <key>CFBundleDisplayName</key><string>TCF Raio</string>
+  <key>CFBundleExecutable</key><string>tcf-raio-agent</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@VERSAO@</string>
+  <key>CFBundleVersion</key><string>@VERSAO@</string>
+  <key>LSUIElement</key><true/>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSDocumentsFolderUsageDescription</key><string>O TCF Raio quer permissão para acessar a pasta Documentos e trabalhar nos arquivos que você pedir. O Mac guarda a sua resposta.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>O TCF Raio quer permissão para acessar a pasta Mesa e trabalhar nos arquivos que você pedir. O Mac guarda a sua resposta.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>O TCF Raio quer permissão para acessar a pasta Downloads e trabalhar nos arquivos que você pedir. O Mac guarda a sua resposta.</string>
+</dict>
+</plist>

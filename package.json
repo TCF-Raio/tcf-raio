@@ -1,0 +1,17 @@
+{
+  "name": "tcf-raio-macos-teste",
+  "private": true,
+  "type": "module",
+  "description": "Ramo de teste do TCF Raio para Mac: só o que o build do pacote usa (jose, ws, typescript, esbuild).",
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "dependencies": {
+    "jose": "6.2.18",
+    "typescript": "6.0.3",
+    "ws": "8.21.0"
+  }
+}

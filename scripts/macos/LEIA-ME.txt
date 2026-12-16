@@ -1,0 +1,59 @@
+TCF Raio para macOS — experimental
+
+Pacote não notarizado e sem Developer ID. O Node oficial é copiado sem
+reassinatura: a assinatura original do runtime é preservada. O .app contém
+um lançador shell; não há assinatura Developer ID do aplicativo.
+
+Requisito escolhido: macOS 11.0 (Big Sur) ou posterior, para Intel x64 e
+Apple Silicon arm64. É uma escolha explícita desta frente, a reconferir na
+tabela de plataformas suportadas do BUILDING.md do Node 22 upstream; este
+clone não contém a documentação do runtime. Homologar antes de distribuir.
+Não se aceita runtime Linux, versão diferente de .nvmrc ou outra arquitetura.
+
+Extraia o arquivo e, no Terminal, execute /bin/sh seguido do caminho de
+instalar.sh entre aspas. Não use sudo. Não exige Homebrew nem Node instalado.
+O programa fica em ~/Library/Application Support/TCF Raio/programa e o
+atalho em ~/Applications/TCF Raio.app. Para abrir, use o Finder: clique com
+o botão direito no aplicativo e escolha “Abrir”, quando o sistema oferecer
+essa opção. Se bloqueado, consulte Ajustes › Privacidade e Segurança para
+revisar a abertura conforme as opções permitidas pelo seu macOS.
+As proteções Gatekeeper, SIP, TCC e a quarentena devem ser mantidas.
+Este pacote não concede permissões de privacidade: elas dependem do titular.
+
+Atualizações preservam vínculo e permissões em
+~/Library/Application Support/TCF Raio/estado (0700). A instalação troca o
+programa por renomeação; se --version ou o registro falhar, volta à cópia
+anterior. Feche janelas do TCF antes de atualizar. Uma interrupção abrupta
+pode deixar instalacao.lock.d e uma pasta .instalacao.* com a cópia anterior:
+preserve-a e revise a recuperação antes de tentar de novo.
+
+A janela de vidro usa o Electron oficial indicado em programa/vidro.json.
+Na instalação o zip da arquitetura é baixado, o tamanho e o SHA-256 são
+conferidos e o runtime fica em ~/Library/Application Support/TCF Raio/vidro
+(o selo ao lado do Electron.app, fora do bundle). O pacote oficial não é
+editado. Se a conferência falhar, a instalação continua e a janela comum
+abre; a próxima instalação tenta de novo. TCF_RAIO_SEM_VIDRO=1 não baixa
+o runtime. A remoção apaga essa pasta inteira (runtime e perfil): é
+programa, não dado do usuário. Nada disso mexe em Gatekeeper, SIP, TCC
+ou na quarentena.
+
+O agente inicia sozinho com a sessão, como no Linux. Para desligar, use
+Ajustes do Sistema › Geral › Itens de Início. O LaunchAgent usa
+br.com.tcfraio.agente e não reinicia saídas normais ou pedidos de parada.
+
+O componente em programa/navegador e a extensão TCF Raio Navegador são
+incluídos quando compilados. A variante ~semnavegador serve só ao laboratório.
+Native Messaging é registrado apenas nas pastas de navegadores já existentes.
+O invólucro usa o Node do pacote e mantém stdout exclusivo do protocolo.
+
+Para remover: /bin/sh "/caminho/TCF Raio/desinstalar.sh".
+Por padrão tenta --desvincular antes da remoção e conserva o estado local.
+--manter-vinculo não chama --desvincular; --apagar-dados remove o estado.
+Se não houver confirmação do serviço, use “Revogar aparelho” no painel.
+Os scripts também ficam em programa para permitir remoção após apagar o download.
+Não são removidos caches, perfis pessoais, registros ou manifestos alheios.
+
+Limites de homologação: testes no Linux usam runtime Mach-O fabricado e
+utilitários simulados. Eles não provam execução, launchd, Finder, Gatekeeper,
+assinaturas ou TCC. O workflow manual exercita o pacote real em HOME temporário
+e exige a camada darwin das demais tarefas; sem ela --version recusa iniciar.

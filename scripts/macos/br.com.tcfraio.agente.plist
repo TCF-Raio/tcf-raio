@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>br.com.tcfraio.agente</string>
+  <key>ProgramArguments</key><array><string>@LANCADOR@</string><string>--segundo-plano</string></array>
+  <key>EnvironmentVariables</key><dict><key>HOME</key><string>@HOME@</string></dict>
+  <key>RunAtLoad</key>@RUN_AT_LOAD@
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>@LOGS@/agente.log</string>
+  <key>StandardErrorPath</key><string>@LOGS@/agente-erro.log</string>
+</dict>
+</plist>

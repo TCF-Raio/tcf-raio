@@ -1,0 +1,70 @@
+#!/bin/sh
+# Supervisor por usuário: também é o executável do atalho .app.
+set -u
+umask 077
+lib="$HOME/Library/Application Support/TCF Raio/programa"
+state="$HOME/Library/Application Support/TCF Raio/estado"
+lock="$state/instance.lock.d"
+unset NODE_OPTIONS NODE_PATH
+export UV_THREADPOOL_SIZE=16
+case "${1:-}" in --permissoes|--version) exec "$lib/node" "$lib/desktop.mjs" "$@" ;; esac
+# bootstrap pode executar o lançador antes de o instalador limpar seu diário.
+# Em segundo plano espera essa limpeza; uma abertura manual informa a ocupação.
+espera=0
+while [ -d "$HOME/Library/Application Support/TCF Raio/instalacao.lock.d" ]; do
+  [ "${1:-}" = --segundo-plano ] || { echo 'TCF Raio: instalação em andamento.' >&2; exit 0; }
+  espera=$((espera + 1))
+  [ "$espera" -lt 200 ] || { echo 'TCF Raio: instalação ainda ocupada; início adiado.' >&2; exit 0; }
+  /bin/sleep 0.1
+done
+[ ! -L "$state" ] && [ ! -L "$lock" ] || exit 1
+/bin/mkdir -p "$state" && /bin/chmod 700 "$state" || exit 1
+vivo() {
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null || return 1
+  comando=$(/bin/ps -p "$1" -o args= 2>/dev/null) || return 1
+  case "$comando" in *"$lib/tcf-raio-agent"*|*"$HOME/Applications/TCF Raio.app/Contents/MacOS/tcf-raio-agent"*) return 0 ;; esac
+  return 1
+}
+tentativa=0
+while ! /bin/mkdir "$lock" 2>/dev/null; do
+  [ ! -L "$lock" ] || exit 1
+  pid=$(/bin/cat "$lock/pid" 2>/dev/null) || pid=
+  case "$pid" in *[!0-9]*) pid= ;; esac
+  if vivo "$pid"; then exec "$lib/node" "$lib/desktop.mjs" --ja-em-execucao "$@"; fi
+  # PID ausente pode ser o intervalo entre mkdir e gravação; nunca roubar essa trava.
+  if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && /bin/mkdir "$state/instance.reap.d" 2>/dev/null; then
+    atual=$(/bin/cat "$lock/pid" 2>/dev/null) || atual=
+    if [ "$atual" = "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+      /bin/rm -f "$lock/pid"
+      /bin/rmdir "$lock" 2>/dev/null || :
+    fi
+    /bin/rmdir "$state/instance.reap.d" || exit 1
+  fi
+  tentativa=$((tentativa + 1))
+  [ "$tentativa" -lt 30 ] || { echo 'TCF Raio: trava sem dono comprovado; abertura recusada.' >&2; exit 1; }
+  /bin/sleep 0.1
+done
+printf '%s\n' "$$" >"$lock/pid"
+filho=
+parar=0
+limpar() { /bin/rm -f "$lock/pid"; /bin/rmdir "$lock" 2>/dev/null || :; }
+sinal() { parar=1; [ -z "$filho" ] || kill -TERM "$filho" 2>/dev/null || :; }
+trap limpar EXIT
+trap sinal HUP INT TERM
+[ ! -d "$HOME/Library/Application Support/TCF Raio/instalacao.lock.d" ] || exit 0
+while :; do
+  [ "$parar" = 0 ] || exit 0
+  "$lib/node" "$lib/desktop.mjs" "$@" &
+  filho=$!
+  wait "$filho"; codigo=$?
+  if [ "$parar" = 1 ]; then wait "$filho" 2>/dev/null || :; exit 0; fi
+  filho=
+  case "$codigo" in 0|129|130|143) exit 0 ;; esac
+  [ -x "$lib/node" ] || exit "$codigo"
+  /bin/sleep "${TCF_RAIO_REINICIO_S:-10}" &
+  filho=$!
+  wait "$filho" || :
+  [ "$parar" = 0 ] || { wait "$filho" 2>/dev/null || :; exit 0; }
+  filho=
+done

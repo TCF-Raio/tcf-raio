@@ -1,0 +1,12 @@
+TCF Raio
+Copyright (c) 2026 Thiago Caetano Faria (TCF Raio) — https://tcfraio.com.br
+
+Este repositório é oferecido sob a Elastic License 2.0 (arquivo LICENSE).
+O licenciante ("licensor") é Thiago Caetano Faria.
+
+Componente de navegador (pasta navegador/):
+  Obra derivada do Browser MCP (https://github.com/BrowserMCP/mcp), licença Apache-2.0.
+  A licença original está em navegador/LICENSE e o commit de origem em navegador/ORIGEM.
+  As mudanças do TCF estão em navegador/tcf.patch.
+
+"TCF Raio" e o logo do raio são marcas do licenciante.
