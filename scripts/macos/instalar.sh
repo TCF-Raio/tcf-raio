@@ -380,6 +380,9 @@ const [app,plist]=process.argv.slice(2);
 if(existsSync(app)&&!/<key>CFBundleIdentifier<\/key>\s*<string>br\.com\.tcfraio\.app<\/string>/.test((()=>{try{return readFileSync(join(app,'Contents/Info.plist'),'utf8')}catch{return''}})()))throw Error('Já existe outro aplicativo chamado TCF Raio em Aplicativos; renomeie-o e instale de novo.');
 if(existsSync(plist)&&!/<key>Label<\/key>\s*<string>br\.com\.tcfraio\.agente<\/string>/.test(readFileSync(plist,'utf8')))throw Error('Já existe outro serviço com o nome br.com.tcfraio.agente; nada foi trocado.');
 ALHEIO
+# A rotina de recuperação também fica FORA de programa/: se a máquina cair entre as duas trocas do programa, o
+# lançador (dentro do .app) ainda consegue devolver a versão anterior sem depender da pasta que sumiu.
+/bin/cp "$here/desinstalar.sh" "$base/recuperar.sh.novo" && /bin/chmod 644 "$base/recuperar.sh.novo" && /bin/mv -f "$base/recuperar.sh.novo" "$base/recuperar.sh"
 parado=1
 tcf_parar
 # Como o Linux (stop_everything): a janela da versão anterior, o executor de processos duráveis e o daemon do

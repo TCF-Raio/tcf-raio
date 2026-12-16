@@ -63,16 +63,35 @@ exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
 # Trava de instalação (a mesma do instalar.sh e do desinstalar.sh). Livre: segurando-a por um instante, arruma o
 # que uma instalação morta deixou pela metade (decidido pelo disco) e segue. Ocupada (75): uma instalação está
 # viva — o início automático espera (e sai com 75 para o launchd tentar de novo); o ícone avisa e sai.
+# Aviso que a pessoa vê mesmo sem Terminal (aberto pelo Finder): caixa do sistema; no início automático, só o registro.
+avisar() {
+  echo "TCF Raio: $1" >&2
+  if [ "${2:-}" != --segundo-plano ] && [ -x /usr/bin/osascript ]; then
+    /usr/bin/osascript -e 'on run argv' -e 'display alert "TCF Raio" message (item 1 of argv) giving up after 60' -e 'end run' "$1" >/dev/null 2>&1 || :
+  fi
+}
+if [ "${TCF_RAIO_SEM_LOCKF:-}" = 1 ] || [ ! -x "$lockf_cmd" ]; then
+  avisar "falta o utilitário de travas do sistema ($lockf_cmd). Reinstale pelo comando do site ou fale com o suporte." "${1:-}"
+  exit 0
+fi
+# A rotina de recuperação: a do programa ou, se a pasta do programa sumiu (queda entre as duas trocas de uma
+# reinstalação), a cópia que o instalador deixa fora dela.
+recuperar="$lib/desinstalar.sh"
+[ -f "$recuperar" ] || recuperar="$base/recuperar.sh"
 espera=0
 while :; do
   codigo=0
-  "$lockf_cmd" -k -s -t 0 "$base/instalacao.lock" /usr/bin/env TCF_MAC_SOB_TRAVA=1 TCF_MAC_ARRUMAR=1 /bin/sh "$lib/desinstalar.sh" >/dev/null 2>&1 || codigo=$?
+  "$lockf_cmd" -k -s -t 0 "$base/instalacao.lock" /usr/bin/env TCF_MAC_SOB_TRAVA=1 TCF_MAC_ARRUMAR=1 /bin/sh "$recuperar" >/dev/null 2>&1 || codigo=$?
   [ "$codigo" = 75 ] || break
   [ "${1:-}" = --segundo-plano ] || { echo 'TCF Raio: instalação em andamento.' >&2; exit 0; }
   espera=$((espera + 1))
   [ "$espera" -lt 40 ] || { echo 'TCF Raio: instalação ainda ocupada; nova tentativa em instantes.' >&2; exit 75; }
   /bin/sleep 0.5
 done
+if [ ! -x "$lib/node" ] || [ ! -f "$lib/desktop.mjs" ]; then
+  avisar "a instalação está incompleta. Reinstale colando no Terminal: curl -fsSL https://tcfraio.com.br/instalar-mac.sh | bash" "${1:-}"
+  exit 0
+fi
 codigo=0
 "$lockf_cmd" -k -s -t 0 "$state/instance.lock" /bin/sh "$self" --supervisionado "$@" || codigo=$?
 if [ "$codigo" = 75 ]; then exec "$lib/node" "$lib/desktop.mjs" --ja-em-execucao "$@"; fi

@@ -222,6 +222,62 @@ j)
   if [ -n "$antes" ] && [ -n "$novo" ]; then ok "j) kill -9 em lockf/supervisor/agente → o launchd religou sozinho (agente $antes → $novo), sem colher trava nenhuma"
   else falha "j) antes=[$antes] novo=[$novo] job=[$job]"; fi
   ;;
+k)
+  # Remoção num pseudo-terminal ESTREITO (40 colunas), com a janela aberta: tem de achar e parar os processos.
+  janela_na_tela || { open "$HOME/Applications/TCF Raio.app"; espera_janela 30; }
+  j0=0; janela_na_tela && j0=1
+  antes=$(nossos | wc -l | tr -d ' ')
+  script -q "$PROVAS/cenario-k-terminal.txt" /bin/sh -c "stty cols 40 2>/dev/null; export COLUMNS=40; stty size; /bin/sh '$lib/desinstalar.sh' --manter-vinculo; echo \"código \$?\"" </dev/null >/dev/null 2>&1
+  sleep 2
+  resto=$(nossos | wc -l | tr -d ' ')
+  bash ci-mac/provas.sh foto 10k-terminal-estreito
+  if [ "$j0" = 1 ] && [ "$antes" -ge 1 ] && grep -q 'código 0' "$PROVAS/cenario-k-terminal.txt" && [ "$resto" = 0 ] && ! janela_na_tela && [ ! -e "$lib" ]; then
+    ok "k) remoção dentro de um terminal de $(grep -m1 -E '^[0-9]+ [0-9]+' "$PROVAS/cenario-k-terminal.txt" | tr -d '\r') (linhas colunas), com a janela aberta e $antes processo(s) → todos parados, programa removido"
+  else falha "k) janela_antes=$j0 processos_antes=$antes processos_depois=$resto [$(tr -d '\r' < "$PROVAS/cenario-k-terminal.txt" | tail -3 | tr '\n' ' ')]"; fi
+  instalar "$PROVAS/cenario-k-reinstalar.log"
+  ;;
+l)
+  # A2: remoção cortada no meio do .app (já renomeado para lixo, com o Info.plist apagado) → reinstalar e desinstalar seguem.
+  lixo="$HOME/Applications/.TCF Raio.app.lixo.4242"
+  fechar_tudo
+  mv "$HOME/Applications/TCF Raio.app" "$lixo" && rm -f "$lixo/Contents/Info.plist"
+  instalar "$PROVAS/cenario-l-1.log"; c1=$?
+  espera_janela 45 && j=1 || j=0
+  l1=0; [ -e "$lixo" ] && l1=1
+  fechar_tudo
+  mv "$HOME/Applications/TCF Raio.app" "$lixo" && rm -f "$lixo/Contents/Info.plist"
+  /bin/sh "$lib/desinstalar.sh" --manter-vinculo >"$PROVAS/cenario-l-2.log" 2>&1; c2=$?
+  l2=0; [ -e "$lixo" ] && l2=1
+  if [ "$c1" = 0 ] && [ "$j" = 1 ] && [ "$l1" = 0 ] && [ "$c2" = 0 ] && [ "$l2" = 0 ] && ! grep -q 'outro aplicativo' "$PROVAS"/cenario-l-*.log; then
+    ok "l) .app cortado no meio da remoção → reinstalar (janela) e desinstalar seguiram e tiraram o lixo"
+  else falha "l) inst=$c1 janela=$j lixo_depois_inst=$l1 desinst=$c2 lixo_depois_desinst=$l2"; fi
+  instalar "$PROVAS/cenario-l-3.log"
+  ;;
+m)
+  # A1: queda entre as duas trocas do programa (programa/ ausente, cópia anterior no diário) → o ícone devolve e liga.
+  fechar_tudo
+  work="$base/.instalacao.morta"; mkdir -p "$work/troca.1"
+  mv "$lib" "$work/troca.1/anterior"; printf '%s\n' "$lib" >"$work/troca.1/destino"
+  open "$HOME/Applications/TCF Raio.app"
+  ligou=0; for _ in $(seq 1 30); do pgrep -f "$lib/node $lib/desktop.mjs" >/dev/null && { ligou=1; break; }; sleep 1; done
+  espera_janela 45 && j=1 || j=0
+  bash ci-mac/provas.sh foto 10m-icone-recuperou
+  if [ -x "$lib/node" ] && [ ! -e "$work" ] && [ "$ligou" = 1 ] && [ "$j" = 1 ]; then
+    ok "m) programa/ sumido entre as trocas → o ícone devolveu a versão anterior (rotina fora de programa/), ligou e mostrou a janela"
+  else falha "m) programa=$([ -x "$lib/node" ] && echo sim || echo não) diario=$([ -e "$work" ] && echo ficou || echo saiu) ligou=$ligou janela=$j"; fi
+  ;;
+n)
+  # lockf indisponível (simulado): mensagem clara, nada trocado; o lançador também avisa.
+  marca="$lib/.marca-n"; echo antes >"$marca"
+  curl -fsSL "$site/instalar-mac.sh" -o "$RUNNER_TEMP/instalar-mac.sh"
+  TCF_RAIO_SEM_LOCKF=1 TCF_RAIO_ORIGEM="$site" pt bash "$RUNNER_TEMP/instalar-mac.sh" >"$PROVAS/cenario-n-1.log" 2>&1; c1=$?
+  TCF_RAIO_SEM_LOCKF=1 /bin/sh "$lib/desinstalar.sh" >"$PROVAS/cenario-n-2.log" 2>&1; c2=$?
+  TCF_RAIO_SEM_LOCKF=1 "$lib/tcf-raio-agent" --segundo-plano >"$PROVAS/cenario-n-3.log" 2>&1; c3=$?
+  if [ "$c1" != 0 ] && [ "$c2" != 0 ] && grep -q 'Nada foi alterado' "$PROVAS/cenario-n-1.log" && grep -q 'Nada foi alterado' "$PROVAS/cenario-n-2.log" && grep -q 'falta o utilitário de travas' "$PROVAS/cenario-n-3.log" && [ "$(cat "$marca" 2>/dev/null)" = antes ] && ! grep -qiE 'not found|No such file' "$PROVAS"/cenario-n-*.log; then
+    ok "n) lockf indisponível → instalar ($c1) e desinstalar ($c2) recusam com «…Nada foi alterado…», o lançador avisa; nada foi trocado"
+  else falha "n) códigos $c1 $c2 $c3; $(head -c 300 "$PROVAS/cenario-n-1.log" | tr '\n' ' ')"; fi
+  rm -f "$marca"
+  ;;
 i)
   # desinstalar --apagar-dados depois de uma remoção interrompida (programa já apagado): estado/ some.
   launchctl bootout "$dominio" "$plist" >/dev/null 2>&1 || true

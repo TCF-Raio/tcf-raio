@@ -58,7 +58,8 @@ tcf_ps() {
 # Processos SÓ desta conta («pid args»): a coluna uid é conferida com o uid de quem roda. Processo de outra conta,
 # mesmo com argv parecido, nunca é parado nem segura a remoção. ps ilegível = 1 («não sei»).
 tcf_listar_processos() {
-  tcf_lp_saida=$(tcf_ps -axo pid=,uid=,args= 2>/dev/null) || return 1
+  # -ww: linha inteira mesmo num Terminal estreito (sem isso o ps corta na largura da janela e nada casa).
+  tcf_lp_saida=$(tcf_ps -ww -axo pid=,uid=,args= 2>/dev/null) || return 1
   [ -n "$tcf_lp_saida" ] || return 1
   while IFS= read -r tcf_lp_linha; do
     tcf_lp_linha=${tcf_lp_linha#"${tcf_lp_linha%%[! ]*}"}
@@ -103,15 +104,27 @@ tcf_conferir_destinos() {
 
 # Roda este roteiro de novo segurando a trava de instalação (instalar.sh, desinstalar.sh e o lançador usam a mesma).
 # 75 do lockf = outra instalação ou remoção viva: recusa com mensagem clara, sem tocar em nada.
+# O lockf do sistema existe e responde? (TCF_RAIO_SEM_LOCKF=1 simula a falta, para o teste no Mac de verdade.)
+tcf_lockf_ok() {
+  [ "${TCF_RAIO_SEM_LOCKF:-}" != 1 ] && [ -x "$lockf_cmd" ]
+}
+
+tcf_sem_lockf() {
+  tcf_erro "este Mac não tem o utilitário de travas do sistema ($lockf_cmd) ou ele não respondeu${1:+ (código $1)}. Nada foi alterado. Mande esta mensagem e a versão do macOS (menu Apple › Sobre Este Mac) ao suporte do TCF Raio." || :
+}
+
 tcf_sob_trava() {
   tcf_ambiente
   /bin/mkdir -p "$base"
   tcf_sem_links "$trava_instalacao"
+  tcf_lockf_ok || { tcf_sem_lockf; exit 1; }
   tcf_st_codigo=0
   TCF_MAC_SOB_TRAVA=1 "$lockf_cmd" -k -s -t 2 "$trava_instalacao" /bin/sh "$@" || tcf_st_codigo=$?
-  if [ "$tcf_st_codigo" = 75 ]; then
-    tcf_erro 'Outra instalação ou remoção do TCF Raio está em andamento. Espere ela terminar e rode o comando de novo.' || :
-  fi
+  case "$tcf_st_codigo" in
+    75) tcf_erro 'Outra instalação ou remoção do TCF Raio está em andamento. Espere ela terminar e rode o comando de novo.' || : ;;
+    # Códigos do próprio lockf (sysexits): uso, sistema, criar o arquivo — o roteiro nem chegou a rodar.
+    64|71|73|126|127) tcf_sem_lockf "$tcf_st_codigo" ;;
+  esac
   exit "$tcf_st_codigo"
 }
 
@@ -122,19 +135,30 @@ tcf_recuperar_instalacao() {
   tcf_ri_arrumou=0
   for tcf_ri_work in "$base"/.instalacao.*; do
     [ -d "$tcf_ri_work" ] && [ ! -L "$tcf_ri_work" ] || continue
+    tcf_ri_falhou=0
     tcf_ri_i=1
     while [ -d "$tcf_ri_work/troca.$tcf_ri_i" ]; do
       tcf_ri_e="$tcf_ri_work/troca.$tcf_ri_i"
       if [ -f "$tcf_ri_e/destino" ] && [ -e "$tcf_ri_e/anterior" ]; then
         tcf_ri_d=$(/bin/cat "$tcf_ri_e/destino")
         if [ -n "$tcf_ri_d" ] && [ ! -e "$tcf_ri_d" ] && tcf_sem_links "$tcf_ri_d" 2>/dev/null; then
-          /bin/mv "$tcf_ri_e/anterior" "$tcf_ri_d" || :
+          /bin/mv "$tcf_ri_e/anterior" "$tcf_ri_d" || tcf_ri_falhou=1
         fi
       fi
       tcf_ri_i=$((tcf_ri_i + 1))
     done
-    /bin/rm -rf "$tcf_ri_work"
+    if [ "$tcf_ri_falhou" = 1 ]; then
+      # A devolução falhou: a cópia anterior fica onde está, para não perder nada.
+      tcf_erro "não consegui devolver a versão anterior; ela continua guardada em $tcf_ri_work. Não apague essa pasta." || :
+    else
+      /bin/rm -rf "$tcf_ri_work"
+    fi
     tcf_ri_arrumou=1
+  done
+  # Remoção cortada no meio do rm: o que já tinha sido renomeado para lixo (nunca o nome «TCF Raio.app») sai agora.
+  for tcf_ri_lixo in "$HOME/Applications/.TCF Raio.app.lixo."* "$base/.lixo."*; do
+    [ -e "$tcf_ri_lixo" ] && [ ! -L "$tcf_ri_lixo" ] || continue
+    /bin/rm -rf "$tcf_ri_lixo"; tcf_ri_arrumou=1
   done
   # Download do vidro cortado: o preparo é sempre refeito.
   if [ ! -L "$base/vidro" ] && [ -e "$base/vidro/preparo" ]; then /bin/rm -rf "$base/vidro/preparo"; tcf_ri_arrumou=1; fi
@@ -251,6 +275,15 @@ tcf_avisar_tarefas() {
     "Para encerrar agora, cole no Terminal: kill -TERM --$tcf_at_cmd" >&2
 }
 
+# Apaga uma pasta NOSSA sem nunca deixá-la pela metade no nome dela: primeiro renomeia (atômico, mesma pasta-mãe)
+# para um nome de lixo, depois apaga. Uma remoção cortada deixa só o lixo, que a próxima instalação/remoção tira.
+tcf_apagar() {
+  [ -e "$1" ] || [ -L "$1" ] || return 0
+  tcf_ap_lixo="${1%/*}/.$(/usr/bin/basename "$1").lixo.$$"
+  case "$1" in "$base"/*) tcf_ap_lixo="$base/.lixo.$(/usr/bin/basename "$1").$$" ;; esac
+  /bin/mv "$1" "$tcf_ap_lixo" && /bin/rm -rf "$tcf_ap_lixo"
+}
+
 tcf_contem() {
   case "$1" in *"$2"*) return 0 ;; esac
   return 1
@@ -268,15 +301,22 @@ tcf_remover_sobras() {
   if [ -d "$app" ]; then
     tcf_s_texto=$(/bin/cat "$app/Contents/Info.plist" 2>/dev/null) || tcf_s_texto=
     tcf_contem "$tcf_s_texto" '<string>br.com.tcfraio.app</string>' || { tcf_erro 'Aplicativo alheio: remoção recusada'; return 1; }
-    /bin/rm -rf "$app"
+    tcf_apagar "$app"
   fi
-  [ -L "$base/vidro" ] || /bin/rm -rf "$base/vidro"
+  [ -L "$base/vidro" ] || tcf_apagar "$base/vidro"
+  /bin/rm -f "$base/recuperar.sh"
   tcf_apagar_dados_se_pedido
   tcf_final_removido
 }
 
 # --apagar-dados leva só o que é do TCF: estado, perfis próprios do navegador e da janela (dentro de Application
 # Support/TCF Raio), registros e capturas.
+tcf_religar() {
+  [ -f "$plist" ] || return 0
+  "$launchctl_cmd" bootstrap "$dominio" "$plist" >/dev/null 2>&1 || :
+  printf '%s\n' 'O TCF Raio foi ligado de novo (nada foi removido).' >&2
+}
+
 tcf_apagar_dados_se_pedido() {
   [ "$apagar" = 1 ] || return 0
   tcf_sem_links "$base"; tcf_sem_links "$logs"; tcf_sem_links "$HOME/Library/Caches/TCF Raio"
@@ -326,11 +366,13 @@ CONFERIR
     case "$tcf_r_codigo" in 0|3) ;; *) printf '%s\n' 'Sem confirmação de desvínculo; use Revogar aparelho no painel.' >&2 ;; esac
   fi
   tcf_tarefas=$(tcf_tarefas_vivas)
-  tcf_parar
+  # Recusa depois de desligar: religa o que foi desligado (o agente não fica parado até o próximo login).
+  if ! tcf_parar; then tcf_religar; return 1; fi
   # Como o Linux: nada é apagado com processo desta instalação rodando (janela, executor de processo
   # durável, daemon do navegador) — ele ficaria rodando de arquivos sumidos.
   if ! tcf_parar_processos; then
-    tcf_erro "O TCF Raio não fechou (processos:$tcf_j_restam). Nenhum arquivo foi removido. Reinicie o computador e rode o mesmo comando de novo."
+    tcf_erro "O TCF Raio não fechou (processos:$tcf_j_restam). Nenhum arquivo foi removido. Reinicie o computador e rode o mesmo comando de novo." || :
+    tcf_religar
     return 1
   fi
   tcf_conferir_destinos
@@ -346,7 +388,10 @@ NOSSO
   # vidro (runtime e perfil da janela) é programa, não dado: sai sempre, com ou sem --apagar-dados.
   # O programa sai por último: uma remoção cortada antes disso pode ser repetida com o mesmo comando.
   /bin/rm -f "$plist"
-  /bin/rm -rf "$app" "$base/vidro" "$lib"
+  tcf_apagar "$app"
+  [ -L "$base/vidro" ] || tcf_apagar "$base/vidro"
+  tcf_apagar "$lib"
+  /bin/rm -f "$base/recuperar.sh"
   tcf_apagar_dados_se_pedido
   tcf_final_removido
   tcf_avisar_tarefas "$tcf_tarefas"

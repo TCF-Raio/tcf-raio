@@ -27,7 +27,7 @@ jobs:
           - runner: macos-15-intel
             arch: x64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         # Sem -e: um comando de prova que falha não esconde as provas seguintes (os passos de build usam set -e).
@@ -321,6 +321,30 @@ jobs:
         timeout-minutes: 3
         run: bash ci-mac/cenarios.sh j || echo 'FALHA j) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
 
+      - name: Cenário k) remoção num terminal estreito (40 colunas) com a janela aberta
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        run: bash ci-mac/cenarios.sh k || echo 'FALHA k) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
+      - name: Cenário l) .app cortado no meio da remoção → reinstalar e desinstalar
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 6
+        run: bash ci-mac/cenarios.sh l || echo 'FALHA l) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
+      - name: Cenário m) programa/ sumido entre as trocas → ícone recupera
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 4
+        run: bash ci-mac/cenarios.sh m || echo 'FALHA m) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
+      - name: Cenário n) lockf indisponível (simulado) → mensagem clara
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        run: bash ci-mac/cenarios.sh n || echo 'FALHA n) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
       - name: Cenário i) desinstalar --apagar-dados depois de remoção interrompida
         if: always()
         continue-on-error: true
@@ -363,6 +387,6 @@ jobs:
           [ "$INSTALAR1" = success ] || exit 1
           echo 'instalações ok'
           cat "$PROVAS/cenarios.txt" 2>/dev/null || { echo 'cenários não rodaram'; exit 1; }
-          [ "$(grep -c '^OK' "$PROVAS/cenarios.txt")" -ge 11 ] || { echo 'faltou cenário com OK'; exit 1; }
+          [ "$(grep -c '^OK' "$PROVAS/cenarios.txt")" -ge 15 ] || { echo 'faltou cenário com OK'; exit 1; }
           ! grep -q '^FALHA' "$PROVAS/cenarios.txt" || exit 1
           echo 'cenários ok'

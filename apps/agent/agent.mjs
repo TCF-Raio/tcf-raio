@@ -534,8 +534,10 @@ export async function runAgent(options = {}) {
     // abaixo mostra a tela (a espera fica calada), então a janela aparece aqui — lá ela gera outro código. É o mesmo
     // que o pedido do menu faz durante a espera silenciosa logo abaixo.
     // Um pedido que veio da própria janela («Ligar este computador», «Vincular») mostra que ela já está aberta.
-    const daJanela = async () => (await stat(windowRequestPath).then(() => true, () => false)) ||
-      (await stat(join(statePath, PEDIDO_LIGAR_COMPUTADOR)).then(() => true, () => false));
+    // Só um pedido RECENTE (o mesmo limite dos pedidos do menu): um arquivo velho que sobrou no disco não prova janela
+    // aberta nenhuma e não pode esconder a janela no clique do ícone.
+    const recente = (path) => stat(path).then(({ mtimeMs }) => Date.now() - mtimeMs <= REQUEST_MAX_AGE_MS, () => false);
+    const daJanela = async () => (await recente(windowRequestPath)) || (await recente(join(statePath, PEDIDO_LIGAR_COMPUTADOR)));
     if (pedido && pairingWindow && config?.pairState === "expired" && !(await daJanela())) await showWindow();
     while (!signal.aborted && Date.now() < deadline) {
       if (await takeRequest()) {
