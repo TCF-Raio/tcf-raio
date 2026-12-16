@@ -169,6 +169,7 @@ jobs:
           bash ci-mac/provas.sh processos 07b-icone-depois-de-religar
 
       - name: f1) Instalar de novo por cima (2ª vez)
+        id: instalar2
         if: always()
         continue-on-error: true
         run: |
@@ -178,6 +179,7 @@ jobs:
           curl -fsSL "http://127.0.0.1:$PORTA/instalar-mac.sh" | TCF_RAIO_ORIGEM="http://127.0.0.1:$PORTA" bash 2>&1 | tee "$PROVAS/instalar-2.log"
           codigo=${PIPESTATUS[1]}
           echo "código de saída do instalador (2ª): $codigo; duração $(( $(date +%s) - inicio )) s" | tee -a "$PROVAS/instalar-2.log"
+          [ "$codigo" = 0 ] || echo 'falhou' > "$PROVAS/instalar-2.falhou"
           ls -la "$HOME/Library/Application Support/TCF Raio/estado" > "$PROVAS/estado-depois-2a.txt" 2>&1
           diff <(awk '{print $NF}' "$PROVAS/estado-antes-2a.txt" | sort) <(awk '{print $NF}' "$PROVAS/estado-depois-2a.txt" | sort) && echo 'mesmos arquivos de estado'
           sleep 15; bash ci-mac/provas.sh foto 08-apos-2a-instalacao
@@ -210,3 +212,13 @@ jobs:
           path: ${{ env.PROVAS }}
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Veredito (a execução fica vermelha se uma instalação falhou; as provas já foram guardadas)
+        if: always()
+        env:
+          INSTALAR1: ${{ steps.instalar.outcome }}
+        run: |
+          echo "1ª instalação: $INSTALAR1"
+          [ ! -e "$PROVAS/instalar-2.falhou" ] || { echo '2ª instalação falhou'; exit 1; }
+          [ "$INSTALAR1" = success ] || exit 1
+          echo 'instalações ok'
