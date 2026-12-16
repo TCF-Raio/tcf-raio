@@ -312,6 +312,6 @@ jobs:
           [ "$INSTALAR1" = success ] || exit 1
           echo 'instalações ok'
           cat "$PROVAS/cenarios.txt" 2>/dev/null || { echo 'cenários não rodaram'; exit 1; }
-          [ "$(grep -c '^OK' "$PROVAS/cenarios.txt")" = 5 ] || { echo 'faltou cenário com OK'; exit 1; }
+          [ "$(grep -c '^OK' "$PROVAS/cenarios.txt")" -ge 5 ] || { echo 'faltou cenário com OK'; exit 1; }
           ! grep -q '^FALHA' "$PROVAS/cenarios.txt" || exit 1
           echo 'cenários ok'

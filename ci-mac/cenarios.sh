@@ -104,7 +104,22 @@ c)
   ;;
 d)
   # Desinstalar com a janela aberta e com um processo durável (executor de verdade, comando sleep 600).
-  janela_na_tela || { open "$HOME/Applications/TCF Raio.app"; espera_janela 20; }
+  # Diagnóstico (sem segredos): estado do convite e o que a 2ª instância responde ao ícone.
+  node -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log("vinculo.json: pairState="+c.pairState+" expira_em_s="+Math.round(((c.expires||0)-Date.now())/1000)+" verification="+Boolean(c.verification)+" device="+Boolean(c.device))' "$estado/vinculo.json" >"$PROVAS/cenario-d-icone.log" 2>&1
+  /bin/ps -axo pid,etime,args | grep -F "$lib/" | grep -v grep >>"$PROVAS/cenario-d-icone.log"
+  if ! janela_na_tela; then
+    "$HOME/Applications/TCF Raio.app/Contents/MacOS/tcf-raio-agent" >>"$PROVAS/cenario-d-icone.log" 2>&1
+    echo "ícone: código $?" >>"$PROVAS/cenario-d-icone.log"
+    if espera_janela 30; then ok "d0) ícone com o agente esperando em silêncio → janela na tela"
+    else
+      falha "d0) ícone com o agente esperando em silêncio não mostrou a janela em 30 s (ver cenario-d-icone.log)"
+      tail -n 8 "$HOME/Library/Logs/TCF Raio/agente.log" >>"$PROVAS/cenario-d-icone.log" 2>&1
+      bash ci-mac/provas.sh foto 10d0-icone-sem-janela
+      # Para seguir com o cenário d: a janela pelas Configurações.
+      nohup "$lib/tcf-raio-agent" --permissoes >/dev/null 2>&1 &
+      espera_janela 30
+    fi
+  fi
   id=$(uuidgen | tr 'A-Z' 'a-z'); dir="$RUNNER_TEMP/processos/$id"; mkdir -p "$dir"; chmod 700 "$RUNNER_TEMP/processos" "$dir"
   node -e '
     const fs = require("fs"), [dir, home] = process.argv.slice(1);
