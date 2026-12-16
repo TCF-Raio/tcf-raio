@@ -473,7 +473,7 @@ export async function runAgent(options = {}) {
   // `silencioso`: início automático com um vínculo já oferecido e ainda não confirmado. A espera é
   // a mesma (consulta o serviço, atende a decisão e os botões da janela, o pedido do menu), mas
   // nada aparece sozinho na tela; um pedido do menu ou da janela encerra o silêncio.
-  async function pair(origin, { silencioso = false } = {}) {
+  async function pair(origin, { silencioso = false, pedido = false } = {}) {
     const confirmar = () => confirmedBinding({ emSilencio: silencioso });
     // Uma oferta já mostrada antes continua valendo: entrar de novo aqui não a apaga. Um computador
     // desvinculado só deixa de estar «revogado» quando a tela do vínculo aparece (show()): um pedido
@@ -530,6 +530,13 @@ export async function runAgent(options = {}) {
         return abriu;
       }
     };
+    // Aberto pela pessoa (ícone/menu, inclusive um clique consumido durante a partida) com o convite vencido: nada
+    // abaixo mostra a tela (a espera fica calada), então a janela aparece aqui — lá ela gera outro código. É o mesmo
+    // que o pedido do menu faz durante a espera silenciosa logo abaixo.
+    // Um pedido que veio da própria janela («Ligar este computador», «Vincular») mostra que ela já está aberta.
+    const daJanela = async () => (await stat(windowRequestPath).then(() => true, () => false)) ||
+      (await stat(join(statePath, PEDIDO_LIGAR_COMPUTADOR)).then(() => true, () => false));
+    if (pedido && pairingWindow && config?.pairState === "expired" && !(await daJanela())) await showWindow();
     while (!signal.aborted && Date.now() < deadline) {
       if (await takeRequest()) {
         // Opened from the menu: show the confirmation again and restart the wait.
@@ -1011,6 +1018,7 @@ export async function runAgent(options = {}) {
     log("Nenhum serviço definido: reinstale o TCF Raio com o pacote oficial.");
     return "sem_origem";
   }
+  let pedidoNaPartida = false;
   if (background && !requested) {
     // Autostart pairs on the first run after installing (the installer removes the marker);
     // after a revocation, or once a pairing was already offered on screen and left unconfirmed —
@@ -1021,7 +1029,7 @@ export async function runAgent(options = {}) {
     const marker = await readMarker();
     const oferecido = foiOferecido(marker);
     // Um clique no menu que chegou durante a espera acima ainda vale: conta como pedido manual.
-    if (marker && (marker.revogado || (oferecido && (!atualizado || marker.sessao === (await session())))) && !(await takeRequest(REQUEST_MAX_AGE_MS))) {
+    if (marker && (marker.revogado || (oferecido && (!atualizado || marker.sessao === (await session())))) && !(pedidoNaPartida = await takeRequest(REQUEST_MAX_AGE_MS))) {
       if (marker.revogado) {
         log("Este computador foi desvinculado; para vincular de novo, abra o TCF Raio pelo menu.");
         return "aguardando_execucao_manual";
@@ -1034,7 +1042,8 @@ export async function runAgent(options = {}) {
       return connectionLoop(emEspera.binding);
     }
   }
-  const paired = await pair(origin);
+  // Partida manual, ou início automático com um clique do menu já recebido: é a pessoa pedindo a janela.
+  const paired = await pair(origin, { pedido: !background || requested || pedidoNaPartida });
   if (typeof paired === "string") return paired;
   return connectionLoop(paired.binding);
 }

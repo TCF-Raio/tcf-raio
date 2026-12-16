@@ -23,15 +23,19 @@ Este pacote não concede permissões de privacidade: elas dependem do titular.
 Atualizações preservam vínculo e permissões em
 ~/Library/Application Support/TCF Raio/estado (0700). A instalação troca o
 programa por renomeação; se --version ou o registro falhar, volta à cópia
-anterior. Feche janelas do TCF antes de atualizar. Uma interrupção abrupta
-pode deixar instalacao.lock.d e uma pasta .instalacao.* com a cópia anterior:
-preserve-a e revise a recuperação antes de tentar de novo.
+anterior. A instalação fecha a janela e os processos do TCF antes da troca;
+se algo não fechar, nada é trocado. Uma interrupção abrupta (queda de
+energia, kill -9) deixa instalacao.lock.d com o dono morto: a próxima
+instalação, remoção ou partida do TCF Raio arruma sozinha o que ficou pela
+metade (a cópia anterior volta só onde o destino sumiu) — o estado não é
+tocado.
 
 A janela de vidro usa o Electron oficial indicado em programa/vidro.json.
 Na instalação o zip da arquitetura é baixado, o tamanho e o SHA-256 são
 conferidos e o runtime fica em ~/Library/Application Support/TCF Raio/vidro
-(o selo ao lado do Electron.app, fora do bundle). O pacote oficial não é
-editado. Se a conferência falhar, a instalação continua e a janela comum
+(o selo ao lado do Electron.app, fora do bundle). O nome do runtime vira
+«TCF Raio» (Info.plist) com reassinatura ad hoc; se ela falhar, o bundle é
+extraído de novo do zip conferido, intacto. Se a conferência falhar, a instalação continua e a janela comum
 abre; a próxima instalação tenta de novo. TCF_RAIO_SEM_VIDRO=1 não baixa
 o runtime. A remoção apaga essa pasta inteira (runtime e perfil): é
 programa, não dado do usuário. Nada disso mexe em Gatekeeper, SIP, TCC
