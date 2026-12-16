@@ -71,6 +71,10 @@ jobs:
         timeout-minutes: 3
         run: |
           ls -d "/Applications/Google Chrome.app" || exit 0
+          # O Chrome do runner vem do Homebrew com quarentena: o Mac perguntaria «baixado da Internet, abrir?» no clique.
+          # Num Mac em uso a pessoa já respondeu isso uma vez; aqui a marca sai antes (só no runner descartável).
+          xattr -p com.apple.quarantine "/Applications/Google Chrome.app" 2>/dev/null && { sudo -n xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" || xattr -dr com.apple.quarantine "/Applications/Google Chrome.app"; }
+          xattr -p com.apple.quarantine "/Applications/Google Chrome.app" 2>/dev/null && echo 'quarentena continua' || echo 'Chrome sem quarentena'
           open -a "Google Chrome" --args --no-first-run --no-default-browser-check
           for i in $(seq 1 30); do "$JANELAS" | grep -q $'\tGoogle Chrome\t' && break; sleep 2; done
           "$JANELAS" | grep 'Google Chrome' || echo 'Chrome sem janela'
@@ -226,7 +230,13 @@ jobs:
           # Espera até 60 s por uma janela de navegador (o agente abre no Chrome quando ele existe).
           for i in $(seq 1 30); do "$JANELAS" | grep -qE $'\t(Google Chrome|Safari)\t' && break; sleep 2; done
           "$JANELAS" | grep -E 'Google Chrome|Safari' | tee -a "$PROVAS/clique-ligar.txt" || echo 'nenhum navegador abriu em 60 s' | tee -a "$PROVAS/clique-ligar.txt"
-          # Endereço da aba (sem os valores da consulta). macOS não tem timeout: perl alarm.
+          # Endereço aberto, pelo histórico do Chrome (cópia do arquivo; sem os valores da consulta).
+          sleep 6
+          hist="$HOME/Library/Application Support/Google/Chrome/Default/History"
+          if cp "$hist" "$RUNNER_TEMP/historico.db" 2>/dev/null; then
+            sqlite3 "$RUNNER_TEMP/historico.db" "select url, title from urls order by last_visit_time desc limit 6" 2>&1 | sed -E 's/([?&#][^=&]*=)[^&|]*/\1…/g' | sed 's/^/histórico do Chrome: /' | tee -a "$PROVAS/clique-ligar.txt"
+          else echo 'sem histórico do Chrome' | tee -a "$PROVAS/clique-ligar.txt"; fi
+          # Endereço da aba por AppleScript (o runner costuma pedir permissão de Automação: fica registrado). perl alarm = timeout.
           for app in "Google Chrome" Safari; do
             if [ "$app" = Safari ]; then q='tell application "Safari" to get URL of front document'; else q='tell application "Google Chrome" to get URL of active tab of front window'; fi
             pgrep -xq "$app" || continue
