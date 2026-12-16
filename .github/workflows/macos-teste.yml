@@ -66,6 +66,15 @@ jobs:
           swiftc -O ci-mac/janelas.swift -o "$RUNNER_TEMP/janelas" && echo "JANELAS=$RUNNER_TEMP/janelas" >> "$GITHUB_ENV"
           swiftc -O ci-mac/clicar.swift -o "$RUNNER_TEMP/clicar" && echo "CLICAR=$RUNNER_TEMP/clicar" >> "$GITHUB_ENV"
 
+      - name: Tela sempre acordada (sem protetor nem bloqueio durante o teste)
+        continue-on-error: true
+        run: |
+          defaults -currentHost write com.apple.screensaver idleTime -int 0
+          defaults write com.apple.screensaver askForPassword -int 0 || true
+          sudo -n pmset -a displaysleep 0 sleep 0 disksleep 0 2>&1 || true
+          nohup caffeinate -dimsu >/dev/null 2>&1 &
+          pmset -g | grep -E 'displaysleep|^ sleep' || true
+
       - name: Chrome já aberto uma vez (como num Mac em uso; tira a verificação de 1ª abertura do Gatekeeper do caminho)
         continue-on-error: true
         timeout-minutes: 3

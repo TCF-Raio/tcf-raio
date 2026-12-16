@@ -542,7 +542,9 @@ export async function runAgent(options = {}) {
         // Opened from the menu: show the confirmation again and restart the wait.
         // Com o pedido expirado nada mais abaixo mostra a tela: o menu mostra a janela (lá a pessoa
         // gera outro código).
-        if (silencioso && pairingWindow && config?.pairState === "expired") await showWindow();
+        // Vale com ou sem silêncio: a espera não silenciosa com o convite vencido também fica calada (achado 3; Mac
+        // do GitHub, cenário d0, 16/12) — sem isto, o ícone não mostrava nada.
+        if (pairingWindow && config?.pairState === "expired") await showWindow();
         silencioso = false;
         aproveitarJanela = false;
         opened = 0;

@@ -145,7 +145,11 @@ e)
   # Instalar duas vezes seguidas e desinstalar duas vezes.
   instalar "$PROVAS/cenario-e-1.log"; c1=$?
   instalar "$PROVAS/cenario-e-2.log"; c2=$?
+  frente() { /usr/bin/lsappinfo info -only name "$(/usr/bin/lsappinfo front)" 2>/dev/null | tr -d '\n'; }
+  echo "app na frente antes de procurar a janela: $(frente)" | tee -a "$PROVAS/cenario-e-2.log"
   espera_janela 45 && j=1 || j=0
+  echo "app na frente depois: $(frente); janela=$j" | tee -a "$PROVAS/cenario-e-2.log"
+  [ "$j" = 1 ] || { bash ci-mac/provas.sh foto 10e-sem-janela; bash ci-mac/provas.sh processos 10e-sem-janela; tail -n 12 "$HOME/Library/Logs/TCF Raio/agente.log" >>"$PROVAS/cenario-e-2.log" 2>&1; }
   /bin/sh "$lib/desinstalar.sh" >"$PROVAS/cenario-e-3.log" 2>&1; c3=$?
   # O desinstalar.sh foi apagado junto com o programa: a 2ª remoção usa a cópia do pacote baixado.
   pacote=$(mktemp -d); curl -fsSL "$site/download/tcf-raio-macos-$TCF_ARCH-latest.tar.gz" | tar -xz -C "$pacote"
