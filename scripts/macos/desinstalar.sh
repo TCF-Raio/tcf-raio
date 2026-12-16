@@ -55,6 +55,25 @@ tcf_ps() {
   if [ "${TCF_MAC_TESTE:-}" = 1 ]; then LC_ALL=C.UTF-8 TZ=UTC0 "$ps_cmd" "$@"; else LC_ALL=C TZ=UTC0 "$ps_cmd" "$@"; fi
 }
 
+# Processos SÓ desta conta («pid args»): a coluna uid é conferida com o uid de quem roda. Processo de outra conta,
+# mesmo com argv parecido, nunca é parado nem segura a remoção. ps ilegível = 1 («não sei»).
+tcf_listar_processos() {
+  tcf_lp_saida=$(tcf_ps -axo pid=,uid=,args= 2>/dev/null) || return 1
+  [ -n "$tcf_lp_saida" ] || return 1
+  while IFS= read -r tcf_lp_linha; do
+    tcf_lp_linha=${tcf_lp_linha#"${tcf_lp_linha%%[! ]*}"}
+    tcf_lp_pid=${tcf_lp_linha%% *}
+    tcf_lp_resto=${tcf_lp_linha#* }
+    tcf_lp_resto=${tcf_lp_resto#"${tcf_lp_resto%%[! ]*}"}
+    tcf_lp_uid=${tcf_lp_resto%% *}
+    tcf_lp_args=${tcf_lp_resto#* }
+    [ "$tcf_lp_uid" = "$uid" ] || continue
+    printf '%s %s\n' "$tcf_lp_pid" "$tcf_lp_args"
+  done <<FIM
+$tcf_lp_saida
+FIM
+}
+
 # 0 = a trava está livre agora (tomada e solta na hora); 75 = alguém vivo a segura.
 tcf_trava_livre() {
   [ -e "$1" ] || return 0
@@ -130,7 +149,7 @@ tcf_recuperar_instalacao() {
 # Supervisores desta instalação pelo ps (LC_ALL=C): também os que ficaram sem o lockf (o lockf(1) do macOS solta a
 # trava se ele próprio morrer, mesmo com o filho vivo — igual ao flock -o do Linux).
 tcf_supervisores() {
-  tcf_sv_saida=$(tcf_ps -axo pid=,args= 2>/dev/null) || return 0
+  tcf_sv_saida=$(tcf_listar_processos) || return 0
   while IFS= read -r tcf_sv_linha; do
     tcf_sv_linha=${tcf_sv_linha#"${tcf_sv_linha%%[! ]*}"}
     tcf_sv_pid=${tcf_sv_linha%% *}
@@ -138,7 +157,8 @@ tcf_supervisores() {
     [ "$tcf_sv_pid" != "$$" ] || continue
     case "${tcf_sv_linha#* }" in
       # Só o próprio supervisor («/bin/sh <lançador> --supervisionado»), nunca o lockf que o chamou.
-      "/bin/sh $lib/tcf-raio-agent --supervisionado"*|"/bin/sh $app/Contents/MacOS/tcf-raio-agent --supervisionado"*) printf '%s ' "$tcf_sv_pid" ;;
+      "/bin/sh $lib/tcf-raio-agent --supervisionado"|"/bin/sh $lib/tcf-raio-agent --supervisionado "*|\
+      "/bin/sh $app/Contents/MacOS/tcf-raio-agent --supervisionado"|"/bin/sh $app/Contents/MacOS/tcf-raio-agent --supervisionado "*) printf '%s ' "$tcf_sv_pid" ;;
     esac
   done <<FIM
 $tcf_sv_saida
@@ -155,7 +175,7 @@ tcf_parar() {
       for pid in $(tcf_supervisores); do kill -TERM "$pid" 2>/dev/null || :; done
     fi
     tentativa=$((tentativa + 1))
-    [ "$tentativa" -lt 60 ] || { tcf_erro 'O TCF Raio continua ligado (a trava de instância não foi solta); nada será trocado ou removido.'; return 1; }
+    [ "$tentativa" -lt 60 ] || { tcf_erro "O TCF Raio continua ligado (trava de instância ocupada; supervisor desta conta: $(tcf_supervisores)). Nada será trocado ou removido. Reinicie o computador e rode o mesmo comando de novo."; return 1; }
     "$sleep_cmd" 0.1
   done
 }
@@ -164,8 +184,7 @@ tcf_parar() {
 # processos duráveis, daemon do navegador) e o Electron da pasta vidro (com os auxiliares). Nunca um nome solto.
 # ps ilegível = «não sei»: devolve 1 e ninguém é morto. Fora de $( ) o case (bash 3.2).
 tcf_processos_desta_instalacao() {
-  tcf_j_saida=$(tcf_ps -axo pid=,args= 2>/dev/null) || return 1
-  [ -n "$tcf_j_saida" ] || return 1
+  tcf_j_saida=$(tcf_listar_processos) || return 1
   tcf_j_vidro="$base/vidro/electron/Electron.app/"
   tcf_j_node="$lib/node $lib/"
   while IFS= read -r tcf_j_linha; do
