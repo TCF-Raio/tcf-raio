@@ -351,6 +351,11 @@ jobs:
         timeout-minutes: 4
         run: bash ci-mac/cenarios.sh i || echo 'FALHA i) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
 
+      - name: Cenário o) nenhum «Electron quit unexpectedly» no roteiro todo
+        if: always()
+        continue-on-error: true
+        run: bash ci-mac/cenarios.sh o || echo 'FALHA o) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
       - name: Estado final (depois dos cenários)
         if: always()
         continue-on-error: true
@@ -387,6 +392,6 @@ jobs:
           [ "$INSTALAR1" = success ] || exit 1
           echo 'instalações ok'
           cat "$PROVAS/cenarios.txt" 2>/dev/null || { echo 'cenários não rodaram'; exit 1; }
-          [ "$(grep -c '^OK' "$PROVAS/cenarios.txt")" -ge 15 ] || { echo 'faltou cenário com OK'; exit 1; }
+          [ "$(grep -c '^OK' "$PROVAS/cenarios.txt")" -ge 16 ] || { echo 'faltou cenário com OK'; exit 1; }
           ! grep -q '^FALHA' "$PROVAS/cenarios.txt" || exit 1
           echo 'cenários ok'

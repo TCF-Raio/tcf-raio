@@ -208,6 +208,7 @@ tcf_parar() {
 # processos duráveis, daemon do navegador) e o Electron da pasta vidro (com os auxiliares). Nunca um nome solto.
 # ps ilegível = «não sei»: devolve 1 e ninguém é morto. Fora de $( ) o case (bash 3.2).
 tcf_processos_desta_instalacao() {
+  tcf_j_so_principais=${1:-}
   tcf_j_saida=$(tcf_listar_processos) || return 1
   tcf_j_vidro="$base/vidro/electron/Electron.app/"
   tcf_j_node="$lib/node $lib/"
@@ -218,8 +219,15 @@ tcf_processos_desta_instalacao() {
     case "$tcf_j_pid" in ''|*[!0-9]*) continue ;; esac
     [ "$tcf_j_pid" != "$$" ] || continue
     case "$tcf_j_cmd" in
-      "$tcf_j_vidro"*|"$tcf_j_node"*) printf '%s ' "$tcf_j_pid" ;;
+      "$tcf_j_vidro"*|"$tcf_j_node"*) ;;
+      *) continue ;;
     esac
+    # Os auxiliares do Electron (GPU, renderer…) não levam TERM: morrem com o processo principal. TERM direto neles
+    # derrubava o Electron com «Electron quit unexpectedly» na tela (visto no Mac do GitHub, fase 5).
+    if [ -n "$tcf_j_so_principais" ]; then
+      case "$tcf_j_cmd" in "$tcf_j_vidro"Contents/Frameworks/*) continue ;; esac
+    fi
+    printf '%s ' "$tcf_j_pid"
   done <<EOF
 $tcf_j_saida
 EOF
@@ -233,7 +241,8 @@ tcf_parar_processos() {
   tcf_j_restam=
   tcf_j_pids=$(tcf_processos_desta_instalacao) || { tcf_j_restam=' (lista de processos ilegível)'; return 1; }
   [ -n "$tcf_j_pids" ] || return 0
-  for tcf_j_pid in $tcf_j_pids; do kill -TERM "$tcf_j_pid" 2>/dev/null || :; done
+  tcf_j_principais=$(tcf_processos_desta_instalacao principais) || { tcf_j_restam=' (lista de processos ilegível)'; return 1; }
+  for tcf_j_pid in $tcf_j_principais; do kill -TERM "$tcf_j_pid" 2>/dev/null || :; done
   # Espera saírem (até 5 s): o Electron grava o perfil ao fechar e recriava vidro/perfil depois do rm.
   tcf_j_espera=0
   while :; do

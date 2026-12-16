@@ -33,7 +33,8 @@ instalar_fundo() { # instalar_fundo <log>: deixa em $! o PID
 fechar_tudo() { # deixa o Mac sem TCF Raio rodando (agente e janela), como depois de um desligamento
   launchctl bootout "$dominio" "$plist" >/dev/null 2>&1 || true
   pkill -TERM -f "$lib/node $lib/" 2>/dev/null || true
-  pkill -TERM -f "$base/vidro/electron/Electron.app/" 2>/dev/null || true
+  # Só o Electron principal (os auxiliares saem com ele; TERM direto neles derruba o Electron com aviso na tela).
+  pkill -TERM -f "$base/vidro/electron/Electron.app/Contents/MacOS/" 2>/dev/null || true
   sleep 3
 }
 
@@ -278,10 +279,17 @@ n)
   else falha "n) códigos $c1 $c2 $c3; $(head -c 300 "$PROVAS/cenario-n-1.log" | tr '\n' ' ')"; fi
   rm -f "$marca"
   ;;
+o)
+  # Nenhum «Electron quit unexpectedly» durante todo o roteiro (relatórios de falha do macOS).
+  ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -iE 'electron|tcf' >"$PROVAS/cenario-o.txt" || true
+  n=$(grep -c . "$PROVAS/cenario-o.txt" | tr -d ' ')
+  if [ "$n" = 0 ]; then ok "o) nenhum relatório de falha do Electron/TCF Raio em ~/Library/Logs/DiagnosticReports durante o roteiro todo"
+  else falha "o) $n relatório(s) de falha: $(tr '\n' ' ' < "$PROVAS/cenario-o.txt")"; fi
+  ;;
 i)
   # desinstalar --apagar-dados depois de uma remoção interrompida (programa já apagado): estado/ some.
   launchctl bootout "$dominio" "$plist" >/dev/null 2>&1 || true
-  pkill -TERM -f "$lib/node $lib/" 2>/dev/null || true; pkill -TERM -f "$base/vidro/electron/Electron.app/" 2>/dev/null || true; sleep 3
+  pkill -TERM -f "$lib/node $lib/" 2>/dev/null || true; pkill -TERM -f "$base/vidro/electron/Electron.app/Contents/MacOS/" 2>/dev/null || true; sleep 3
   pacote=$(mktemp -d); curl -fsSL "$site/download/tcf-raio-macos-$TCF_ARCH-latest.tar.gz" | tar -xz -C "$pacote"
   rm -rf "$lib"   # remoção cortada depois de apagar o programa
   /bin/sh "$pacote/TCF Raio/desinstalar.sh" --apagar-dados >"$PROVAS/cenario-i.log" 2>&1; c=$?
