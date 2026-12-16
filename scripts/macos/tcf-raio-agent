@@ -1,99 +1,79 @@
 #!/bin/sh
 # Supervisor por usuário: também é o executável do atalho .app.
+# Instância única como no Linux (flock -o -n -E 75 … --supervisionado): aqui com o lockf(1) do macOS, trava do
+# KERNEL que o sistema solta sozinho quando o processo morre (kill -9, queda de energia) — sem PID, sem dono, sem
+# colheita. Uma segunda abertura (ícone) vira --ja-em-execucao: o agente que já roda mostra a janela.
 set -u
 umask 077
-lib="$HOME/Library/Application Support/TCF Raio/programa"
-state="$HOME/Library/Application Support/TCF Raio/estado"
-lock="$state/instance.lock.d"
+base="$HOME/Library/Application Support/TCF Raio"
+lib="$base/programa"
+state="$base/estado"
+self="$0"
+lockf_cmd=/usr/bin/lockf
+if [ "${TCF_MAC_TESTE:-}" = 1 ] && [ "$(/usr/bin/uname -s)" != Darwin ]; then lockf_cmd=${TCF_MAC_TESTE_LOCKF:-$lockf_cmd}; fi
 unset NODE_OPTIONS NODE_PATH
 export UV_THREADPOOL_SIZE=16
 case "${1:-}" in --permissoes|--version) exec "$lib/node" "$lib/desktop.mjs" "$@" ;; esac
-# bootstrap pode executar o lançador antes de o instalador limpar seu diário.
-# Em segundo plano espera essa limpeza; uma abertura manual informa a ocupação.
-instalando="$HOME/Library/Application Support/TCF Raio/instalacao.lock.d"
-# Trava de instalação cujo dono morreu (kill -9, queda de energia): a mesma rotina do instalador arruma o que
-# ficou pela metade (completa as trocas, sem tocar no estado) e libera a trava. Em subshell: a biblioteca usa set -e.
-recuperar_instalacao() {
-  [ -f "$lib/desinstalar.sh" ] || return 1
-  ( TCF_MAC_BIBLIOTECA=1; . "$lib/desinstalar.sh" && tcf_ambiente && tcf_trava_orfa "$instalando" && tcf_recuperar_instalacao ) 2>/dev/null
-}
+
+if [ "${1:-}" = --supervisionado ]; then
+  shift
+  printf '%s\n' "$$" >"$state/supervisor.pid.novo" && /bin/mv -f "$state/supervisor.pid.novo" "$state/supervisor.pid"
+  # Primeira partida depois de instalar sobre um vinculo.json: --atualizado no lugar de --segundo-plano, como o
+  # Linux e o Windows — a janela aparece uma vez. A marca vale só 10 minutos e sai sempre que o início automático
+  # passa por aqui: uma marca que sobrou (logout antes de ser usada) nunca abre janela num login futuro.
+  modo=
+  marca="$state/partida-atualizada"
+  if [ "${1:-}" = --segundo-plano ] && [ -f "$marca" ] && [ ! -L "$marca" ]; then
+    if [ -n "$(/usr/bin/find "$marca" -mmin -10 2>/dev/null)" ]; then modo=--atualizado; fi
+    /bin/rm -f "$marca"
+  fi
+  filho=
+  parar=0
+  limpar() { [ "$(/bin/cat "$state/supervisor.pid" 2>/dev/null)" != "$$" ] || /bin/rm -f "$state/supervisor.pid"; }
+  sinal() { parar=1; [ -z "$filho" ] || kill -TERM "$filho" 2>/dev/null || :; }
+  trap limpar EXIT
+  trap sinal HUP INT TERM
+  while :; do
+    [ "$parar" = 0 ] || exit 0
+    # 3–9 fechados para o agente e o que ele abrir (janela, executor): só o lockf/supervisor seguram a trava.
+    if [ -n "$modo" ]; then
+      "$lib/node" "$lib/desktop.mjs" "$modo" 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+      modo=
+    else
+      "$lib/node" "$lib/desktop.mjs" "$@" 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+    fi
+    filho=$!
+    wait "$filho"; codigo=$?
+    if [ "$parar" = 1 ]; then wait "$filho" 2>/dev/null || :; exit 0; fi
+    filho=
+    case "$codigo" in 0|129|130|143) exit 0 ;; esac
+    [ -x "$lib/node" ] || exit "$codigo"
+    /bin/sleep "${TCF_RAIO_REINICIO_S:-10}" 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+    filho=$!
+    wait "$filho" || :
+    [ "$parar" = 0 ] || { wait "$filho" 2>/dev/null || :; exit 0; }
+    filho=
+  done
+fi
+
+# Descritores herdados (por exemplo, de quem chamou segurando uma trava) não podem prender as travas abaixo.
+exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
+[ ! -L "$base" ] && [ ! -L "$state" ] || exit 1
+/bin/mkdir -p "$state" && /bin/chmod 700 "$state" || exit 1
+# Trava de instalação (a mesma do instalar.sh e do desinstalar.sh). Livre: segurando-a por um instante, arruma o
+# que uma instalação morta deixou pela metade (decidido pelo disco) e segue. Ocupada (75): uma instalação está
+# viva — o início automático espera (e sai com 75 para o launchd tentar de novo); o ícone avisa e sai.
 espera=0
-while [ -d "$instalando" ]; do
-  if [ $((espera % 10)) = 0 ] && recuperar_instalacao; then continue; fi
+while :; do
+  codigo=0
+  "$lockf_cmd" -k -s -t 0 "$base/instalacao.lock" /usr/bin/env TCF_MAC_SOB_TRAVA=1 TCF_MAC_ARRUMAR=1 /bin/sh "$lib/desinstalar.sh" >/dev/null 2>&1 || codigo=$?
+  [ "$codigo" = 75 ] || break
   [ "${1:-}" = --segundo-plano ] || { echo 'TCF Raio: instalação em andamento.' >&2; exit 0; }
   espera=$((espera + 1))
-  # Saída diferente de zero: o launchd (KeepAlive SuccessfulExit=false) tenta de novo em 10 s. Com 0 o agente
-  # ficava parado até o próximo login.
-  [ "$espera" -lt 200 ] || { echo 'TCF Raio: instalação ainda ocupada; nova tentativa em instantes.' >&2; exit 75; }
-  /bin/sleep 0.1
+  [ "$espera" -lt 40 ] || { echo 'TCF Raio: instalação ainda ocupada; nova tentativa em instantes.' >&2; exit 75; }
+  /bin/sleep 0.5
 done
-[ ! -L "$state" ] && [ ! -L "$lock" ] || exit 1
-/bin/mkdir -p "$state" && /bin/chmod 700 "$state" || exit 1
-vivo() {
-  case "$1" in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$1" 2>/dev/null || return 1
-  comando=$(/bin/ps -p "$1" -o args= 2>/dev/null) || return 1
-  case "$comando" in *"$lib/tcf-raio-agent"*|*"$HOME/Applications/TCF Raio.app/Contents/MacOS/tcf-raio-agent"*) return 0 ;; esac
-  return 1
-}
-tentativa=0
-while ! /bin/mkdir "$lock" 2>/dev/null; do
-  [ ! -L "$lock" ] || exit 1
-  pid=$(/bin/cat "$lock/pid" 2>/dev/null) || pid=
-  case "$pid" in *[!0-9]*) pid= ;; esac
-  if vivo "$pid"; then exec "$lib/node" "$lib/desktop.mjs" --ja-em-execucao "$@"; fi
-  # Dono que não é este lançador: morto, PID reaproveitado por outro programa depois de um boot (vivo, mas o
-  # comando não é o lançador desta instalação) ou PID vazio que continua vazio por 2 s (corte entre o mkdir e a
-  # gravação, que é atômica). A trava é colhida — o Linux usa flock, que o sistema solta sozinho.
-  colher=1
-  [ -n "$pid" ] || [ "$tentativa" -ge 20 ] || colher=0
-  reap="$state/instance.reap.d"
-  if [ -d "$reap" ] && [ -n "$(/usr/bin/find "$reap" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then /bin/rmdir "$reap" 2>/dev/null || :; fi
-  if [ "$colher" = 1 ] && /bin/mkdir "$reap" 2>/dev/null; then
-    atual=$(/bin/cat "$lock/pid" 2>/dev/null) || atual=
-    case "$atual" in *[!0-9]*) atual= ;; esac
-    if [ "$atual" = "$pid" ] && ! vivo "$pid"; then
-      /bin/rm -f "$lock/pid" "$lock/pid.novo"
-      /bin/rmdir "$lock" 2>/dev/null || :
-    fi
-    /bin/rmdir "$reap" || exit 1
-  fi
-  tentativa=$((tentativa + 1))
-  [ "$tentativa" -lt 40 ] || { echo 'TCF Raio: trava sem dono comprovado; abertura recusada.' >&2; exit 1; }
-  /bin/sleep 0.1
-done
-printf '%s\n' "$$" >"$lock/pid.novo" && /bin/mv -f "$lock/pid.novo" "$lock/pid"
-filho=
-parar=0
-limpar() { /bin/rm -f "$lock/pid" "$lock/pid.novo"; /bin/rmdir "$lock" 2>/dev/null || :; }
-sinal() { parar=1; [ -z "$filho" ] || kill -TERM "$filho" 2>/dev/null || :; }
-trap limpar EXIT
-trap sinal HUP INT TERM
-[ ! -d "$instalando" ] || recuperar_instalacao || exit 0
-# Primeira partida depois de instalar sobre um vinculo.json (marca do instalador): --atualizado no lugar de
-# --segundo-plano, como o Linux e o Windows — a janela aparece uma vez. As partidas seguintes voltam ao silêncio.
-modo=
-if [ "${1:-}" = --segundo-plano ] && [ -f "$state/partida-atualizada" ] && [ ! -L "$state/partida-atualizada" ]; then
-  /bin/rm -f "$state/partida-atualizada"
-  modo=--atualizado
-fi
-while :; do
-  [ "$parar" = 0 ] || exit 0
-  if [ -n "$modo" ]; then
-    "$lib/node" "$lib/desktop.mjs" "$modo" &
-    modo=
-  else
-    "$lib/node" "$lib/desktop.mjs" "$@" &
-  fi
-  filho=$!
-  wait "$filho"; codigo=$?
-  if [ "$parar" = 1 ]; then wait "$filho" 2>/dev/null || :; exit 0; fi
-  filho=
-  case "$codigo" in 0|129|130|143) exit 0 ;; esac
-  [ -x "$lib/node" ] || exit "$codigo"
-  /bin/sleep "${TCF_RAIO_REINICIO_S:-10}" &
-  filho=$!
-  wait "$filho" || :
-  [ "$parar" = 0 ] || { wait "$filho" 2>/dev/null || :; exit 0; }
-  filho=
-done
+codigo=0
+"$lockf_cmd" -k -s -t 0 "$state/instance.lock" /bin/sh "$self" --supervisionado "$@" || codigo=$?
+if [ "$codigo" = 75 ]; then exec "$lib/node" "$lib/desktop.mjs" --ja-em-execucao "$@"; fi
+exit "$codigo"

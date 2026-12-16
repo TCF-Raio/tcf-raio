@@ -66,6 +66,18 @@ jobs:
           swiftc -O ci-mac/janelas.swift -o "$RUNNER_TEMP/janelas" && echo "JANELAS=$RUNNER_TEMP/janelas" >> "$GITHUB_ENV"
           swiftc -O ci-mac/clicar.swift -o "$RUNNER_TEMP/clicar" && echo "CLICAR=$RUNNER_TEMP/clicar" >> "$GITHUB_ENV"
 
+      - name: lockf do macOS (manual e herança da trava)
+        continue-on-error: true
+        run: |
+          { man lockf 2>/dev/null | col -b; echo '### experiência: kill -9 no lockf com o filho vivo';
+            f="$RUNNER_TEMP/trava-teste"; lockf -k -t 0 "$f" sleep 30 & lp=$!; sleep 1
+            lockf -k -t 0 "$f" true; echo "com lockf e filho vivos: $? (75 = ocupada)"
+            kill -9 "$lp"; sleep 0.5
+            lockf -k -t 0 "$f" true; echo "lockf morto, filho (sleep) vivo: $? (75 = o filho herdou a trava; 0 = solta)"
+            pkill -f 'sleep 30' || true; sleep 0.3
+            lockf -k -t 0 "$f" true; echo "os dois mortos: $?"; } > "$PROVAS/lockf.txt" 2>&1
+          tail -4 "$PROVAS/lockf.txt"
+
       - name: Tela sempre acordada (sem protetor nem bloqueio durante o teste)
         continue-on-error: true
         run: |
@@ -133,7 +145,7 @@ jobs:
         run: |
           set -o pipefail
           inicio=$(date +%s)
-          curl -fsSL "http://127.0.0.1:$PORTA/instalar-mac.sh" | TCF_RAIO_ORIGEM="http://127.0.0.1:$PORTA" bash 2>&1 | tee "$PROVAS/instalar-1.log"
+          curl -fsSL "http://127.0.0.1:$PORTA/instalar-mac.sh" | TCF_RAIO_ORIGEM="http://127.0.0.1:$PORTA" LANG=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8 bash 2>&1 | tee "$PROVAS/instalar-1.log"
           codigo=${PIPESTATUS[1]}
           echo "código de saída do instalador: $codigo; duração $(( $(date +%s) - inicio )) s" | tee -a "$PROVAS/instalar-1.log"
           exit "$codigo"
@@ -285,6 +297,36 @@ jobs:
         timeout-minutes: 6
         run: bash ci-mac/cenarios.sh e || echo 'FALHA e) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
 
+      - name: Cenário f) dois instaladores ao mesmo tempo
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 6
+        run: bash ci-mac/cenarios.sh f || echo 'FALHA f) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
+      - name: Cenário g) ícone clicado no meio do download do vidro de uma reinstalação
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 6
+        run: bash ci-mac/cenarios.sh g || echo 'FALHA g) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
+      - name: Cenário h) instalador com pt_BR × launchd sem idioma
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        run: bash ci-mac/cenarios.sh h || echo 'FALHA h) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
+      - name: Cenário j) kill -9 no lançador e no agente → religa sozinho
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        run: bash ci-mac/cenarios.sh j || echo 'FALHA j) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
+      - name: Cenário i) desinstalar --apagar-dados depois de remoção interrompida
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 4
+        run: bash ci-mac/cenarios.sh i || echo 'FALHA i) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
       - name: Estado final (depois dos cenários)
         if: always()
         continue-on-error: true
@@ -321,6 +363,6 @@ jobs:
           [ "$INSTALAR1" = success ] || exit 1
           echo 'instalações ok'
           cat "$PROVAS/cenarios.txt" 2>/dev/null || { echo 'cenários não rodaram'; exit 1; }
-          [ "$(grep -c '^OK' "$PROVAS/cenarios.txt")" -ge 5 ] || { echo 'faltou cenário com OK'; exit 1; }
+          [ "$(grep -c '^OK' "$PROVAS/cenarios.txt")" -ge 11 ] || { echo 'faltou cenário com OK'; exit 1; }
           ! grep -q '^FALHA' "$PROVAS/cenarios.txt" || exit 1
           echo 'cenários ok'

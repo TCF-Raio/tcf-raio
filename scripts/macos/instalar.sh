@@ -32,10 +32,12 @@ if(!esperado||maquina!==esperado)throw Error('arquitetura do pacote incompatíve
 if(p.minimo!=='12.0'||!/^22\.\d+\.\d+$/.test(p.node)||p.node!==process.versions.node)throw Error('Metadados de runtime inválidos');
 if(!/^\d+\.\d+(?:\.\d+)?$/.test(sistema)||Number(sistema.split('.')[0])<12)throw Error('Precisa do macOS 12 ou mais novo');
 PLATAFORMA
+# Trava do KERNEL (lockf): sem ela, roda de novo segurando-a; outra instalação ou remoção viva = recusa clara.
+# Morte abrupta (kill -9, queda de energia) solta a trava sozinha; o que ficou pela metade é decidido pelo disco,
+# já com a trava na mão (tcf_recuperar_instalacao), como o recover do Linux.
+if [ "${TCF_MAC_SOB_TRAVA:-}" != 1 ]; then tcf_sob_trava "$0"; fi
 /bin/mkdir -p "$base"
-# Trava com dono (PID + início do processo): se a instalação anterior morreu sem passar pela volta (kill -9,
-# queda de energia), esta arruma o que ficou pela metade e segue, como o recover do Linux.
-tcf_trava_instalacao || { tcf_erro 'Outra instalação está em andamento.'; exit 1; }
+tcf_recuperar_instalacao
 work=
 quantidade=0
 sucesso=0
@@ -63,7 +65,6 @@ finalizar() {
   fi
   if [ "$recuperado" = 1 ]; then
     [ -z "$work" ] || /bin/rm -rf "$work"
-    tcf_trava_liberar "$base/instalacao.lock.d"
   else
     printf '%s\n' "Falha na volta: cópia anterior preservada em $work. Não apague essa pasta." >&2
   fi

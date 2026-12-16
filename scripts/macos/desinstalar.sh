@@ -13,6 +13,7 @@ tcf_ambiente() {
   launchctl_cmd=/bin/launchctl
   ps_cmd=/bin/ps
   sleep_cmd=/bin/sleep
+  lockf_cmd=/usr/bin/lockf
   if [ "${TCF_MAC_TESTE:-}" = 1 ]; then
     [ "$kernel" != Darwin ] || { tcf_erro 'TCF_MAC_TESTE é recusado no Darwin.'; return 1; }
     uname_cmd=${TCF_MAC_TESTE_UNAME:-$uname_cmd}
@@ -21,8 +22,9 @@ tcf_ambiente() {
     launchctl_cmd=${TCF_MAC_TESTE_LAUNCHCTL:-$launchctl_cmd}
     ps_cmd=${TCF_MAC_TESTE_PS:-$ps_cmd}
     sleep_cmd=${TCF_MAC_TESTE_SLEEP:-$sleep_cmd}
+    lockf_cmd=${TCF_MAC_TESTE_LOCKF:-$lockf_cmd}
   fi
-  for ferramenta in "$uname_cmd" "$sw_cmd" "$sysctl_cmd" "$launchctl_cmd" "$ps_cmd" "$sleep_cmd"; do
+  for ferramenta in "$uname_cmd" "$sw_cmd" "$sysctl_cmd" "$launchctl_cmd" "$ps_cmd" "$sleep_cmd" "$lockf_cmd"; do
     case "$ferramenta" in /*) ;; *) tcf_erro 'Utilitário deve ter caminho absoluto.'; return 1 ;; esac
   done
   [ "$("$uname_cmd" -s)" = Darwin ] || { tcf_erro 'Instalação e remoção exigem Darwin.'; return 1; }
@@ -39,6 +41,24 @@ tcf_ambiente() {
   uid=$(/usr/bin/id -u)
   dominio="gui/$uid"
   native_name=br.com.tcfraio.navegador.json
+  # Travas do KERNEL (lockf(1) do macOS, flock por baixo — o mesmo mecanismo do flock(1) que o lançador do Linux
+  # usa): o sistema solta sozinho quando o processo morre (kill -9, queda de energia). Sem dono, sem identidade,
+  # sem colheita por tempo. -k: o arquivo nunca é apagado (apagar trava em uso criaria duas).
+  trava_instalacao="$base/instalacao.lock"
+  trava_instancia="$state/instance.lock"
+}
+
+# Mesma saída de ps em qualquer idioma ou fuso (o instalador roda no Terminal da pessoa, o lançador pelo launchd).
+# No Mac a pasta pessoal é ASCII (nome curto da conta). Só no ensaio Linux, cujo HOME tem acentos de propósito, o
+# idioma é C.UTF-8: o ps do Linux troca bytes não ASCII por «?» no C puro.
+tcf_ps() {
+  if [ "${TCF_MAC_TESTE:-}" = 1 ]; then LC_ALL=C.UTF-8 TZ=UTC0 "$ps_cmd" "$@"; else LC_ALL=C TZ=UTC0 "$ps_cmd" "$@"; fi
+}
+
+# 0 = a trava está livre agora (tomada e solta na hora); 75 = alguém vivo a segura.
+tcf_trava_livre() {
+  [ -e "$1" ] || return 0
+  "$lockf_cmd" -k -s -t 0 "$1" /bin/sh -c : >/dev/null 2>&1
 }
 
 tcf_sem_links() {
@@ -56,62 +76,31 @@ tcf_navegadores() {
 }
 
 tcf_conferir_destinos() {
-  for destino in "$lib" "$state" "$app" "$plist" "$logs" "$base/instalacao.lock.d" "$state/instance.lock.d"; do tcf_sem_links "$destino" || return 1; done
+  for destino in "$lib" "$state" "$app" "$plist" "$logs" "$trava_instalacao" "$trava_instancia"; do tcf_sem_links "$destino" || return 1; done
   tcf_navegadores | while IFS= read -r navegador; do
     tcf_sem_links "$HOME/Library/Application Support/$navegador/NativeMessagingHosts/$native_name" || exit 1
   done
 }
 
-# Identidade de um processo que resiste a PID reaproveitado: sessão de boot + hora de início (ps lstart).
-tcf_identidade() {
-  tcf_id_inicio=$("$ps_cmd" -o lstart= -p "$1" 2>/dev/null) || return 1
-  [ -n "$tcf_id_inicio" ] || return 1
-  tcf_id_boot=$("$sysctl_cmd" -n kern.bootsessionuuid 2>/dev/null) || tcf_id_boot=
-  printf '%s|%s\n' "$tcf_id_boot" "$tcf_id_inicio"
-}
-
-# Trava de instalação/remoção com dono: «PID identidade», gravado inteiro (arquivo pronto e mv).
-tcf_trava_tomar() {
-  /bin/mkdir "$1" 2>/dev/null || return 1
-  tcf_tt_id=$(tcf_identidade "$$") || tcf_tt_id=
-  printf '%s %s\n' "$$" "$tcf_tt_id" >"$1/dono.novo" && /bin/mv -f "$1/dono.novo" "$1/dono"
-  return 0
-}
-
-tcf_trava_liberar() {
-  /bin/rm -f "$1/dono" "$1/dono.novo" 2>/dev/null || :
-  /bin/rmdir "$1" 2>/dev/null || :
-}
-
-# Pasta parada há mais de 1 minuto (o dono morreu entre criá-la e gravar o nome dentro).
-tcf_velha() {
-  [ -n "$(/usr/bin/find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]
-}
-
-# 0 = a trava existe e o dono já não existe (morreu sem passar pela volta, ou o PID agora é de outro processo).
-tcf_trava_orfa() {
-  [ -d "$1" ] || return 1
-  if [ ! -f "$1/dono" ]; then
-    tcf_velha "$1"
-    return
+# Roda este roteiro de novo segurando a trava de instalação (instalar.sh, desinstalar.sh e o lançador usam a mesma).
+# 75 do lockf = outra instalação ou remoção viva: recusa com mensagem clara, sem tocar em nada.
+tcf_sob_trava() {
+  tcf_ambiente
+  /bin/mkdir -p "$base"
+  tcf_sem_links "$trava_instalacao"
+  tcf_st_codigo=0
+  TCF_MAC_SOB_TRAVA=1 "$lockf_cmd" -k -s -t 2 "$trava_instalacao" /bin/sh "$@" || tcf_st_codigo=$?
+  if [ "$tcf_st_codigo" = 75 ]; then
+    tcf_erro 'Outra instalação ou remoção do TCF Raio está em andamento. Espere ela terminar e rode o comando de novo.' || :
   fi
-  tcf_to_linha=$(/usr/bin/head -n 1 "$1/dono" 2>/dev/null) || tcf_to_linha=
-  tcf_to_pid=${tcf_to_linha%% *}
-  tcf_to_id=
-  [ "$tcf_to_pid" = "$tcf_to_linha" ] || tcf_to_id=${tcf_to_linha#* }
-  case "$tcf_to_pid" in ''|*[!0-9]*) return 0 ;; esac
-  kill -0 "$tcf_to_pid" 2>/dev/null || return 0
-  tcf_to_atual=$(tcf_identidade "$tcf_to_pid") || tcf_to_atual=
-  [ "$tcf_to_atual" != "$tcf_to_id" ]
+  exit "$tcf_st_codigo"
 }
 
-# Como o recover do Linux: o que uma instalação morta deixou pela metade é completado (o que já foi
-# trocado fica; onde o destino sumiu, a cópia anterior volta). Estado/vínculo nunca entram no diário.
+# Com a trava de instalação NA MÃO, um diário .instalacao.* só pode ser de uma instalação que morreu sem passar
+# pela volta (kill -9, queda de energia). Decidido pelo estado em disco, como o recover do Linux: o que já foi
+# trocado fica; onde o destino sumiu, a cópia anterior volta. Estado/vínculo nunca entram no diário.
 tcf_recuperar_instalacao() {
-  tcf_ri_reap="$base/instalacao.reap.d"
-  if [ -d "$tcf_ri_reap" ] && tcf_velha "$tcf_ri_reap"; then /bin/rmdir "$tcf_ri_reap" 2>/dev/null || :; fi
-  /bin/mkdir "$tcf_ri_reap" 2>/dev/null || return 1
-  if ! tcf_trava_orfa "$base/instalacao.lock.d"; then /bin/rmdir "$tcf_ri_reap"; return 1; fi
+  tcf_ri_arrumou=0
   for tcf_ri_work in "$base"/.instalacao.*; do
     [ -d "$tcf_ri_work" ] && [ ! -L "$tcf_ri_work" ] || continue
     tcf_ri_i=1
@@ -126,64 +115,50 @@ tcf_recuperar_instalacao() {
       tcf_ri_i=$((tcf_ri_i + 1))
     done
     /bin/rm -rf "$tcf_ri_work"
+    tcf_ri_arrumou=1
   done
-  [ -L "$base/vidro" ] || /bin/rm -rf "$base/vidro/preparo"
-  tcf_trava_liberar "$base/instalacao.lock.d"
-  /bin/rmdir "$tcf_ri_reap" 2>/dev/null || :
-  printf '%s\n' 'TCF Raio: uma instalação anterior parou no meio; o que ficou pela metade foi arrumado.' >&2
+  # Download do vidro cortado: o preparo é sempre refeito.
+  if [ ! -L "$base/vidro" ] && [ -e "$base/vidro/preparo" ]; then /bin/rm -rf "$base/vidro/preparo"; tcf_ri_arrumou=1; fi
+  # Travas da versão anterior (pastas mkdir): sem uso; saem.
+  for tcf_ri_velha in "$base/instalacao.lock.d" "$base/instalacao.reap.d" "$state/instance.lock.d" "$state/instance.reap.d"; do
+    [ ! -L "$tcf_ri_velha" ] && [ -d "$tcf_ri_velha" ] && /bin/rm -rf "$tcf_ri_velha"
+  done
+  [ "$tcf_ri_arrumou" = 0 ] || printf '%s\n' 'TCF Raio: uma instalação anterior parou no meio; o que ficou pela metade foi arrumado.' >&2
   return 0
-}
-
-# Toma a trava; se o dono morreu, arruma o que ele deixou e toma de novo (2ª tentativa).
-tcf_trava_instalacao() {
-  tcf_trava_tomar "$base/instalacao.lock.d" && return 0
-  if tcf_trava_orfa "$base/instalacao.lock.d"; then
-    tcf_recuperar_instalacao || :
-    tcf_trava_tomar "$base/instalacao.lock.d" && return 0
-  fi
-  return 1
 }
 
 tcf_supervisor_vivo() {
   case "$1" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$1" 2>/dev/null || return 1
-  comando=$("$ps_cmd" -p "$1" -o args= 2>/dev/null) || return 1
-  case "$comando" in *"$lib/tcf-raio-agent"*|*"$app/Contents/MacOS/tcf-raio-agent"*) return 0 ;; esac
+  comando=$(tcf_ps -p "$1" -o args= 2>/dev/null) || return 1
+  case "$comando" in *"$lib/tcf-raio-agent --supervisionado"*|*"$app/Contents/MacOS/tcf-raio-agent --supervisionado"*) return 0 ;; esac
   return 1
 }
 
 tcf_parar() {
-  # bootout pode dizer que o serviço ainda não foi carregado. A trava decide a espera.
+  # O do launchd: bootout. O aberto pelo ícone (fora do launchd): SIGTERM no supervisor, conferido pela linha de comando.
   "$launchctl_cmd" bootout "$dominio" "$plist" >/dev/null 2>&1 || :
   tentativa=0
-  while [ -d "$state/instance.lock.d" ]; do
-    pid=$(/bin/cat "$state/instance.lock.d/pid" 2>/dev/null) || pid=
-    if tcf_supervisor_vivo "$pid"; then
-      kill -TERM "$pid" 2>/dev/null || :
-    else
-      # Sem supervisor deste programa: dono morto, PID de outro processo (reaproveitado depois de um boot)
-      # ou PID vazio que continua vazio (corte entre o mkdir e a gravação). A trava é colhida.
-      colher=1
-      case "$pid" in ''|*[!0-9]*) [ "$tentativa" -ge 20 ] || colher=0 ;; esac
-      if [ "$colher" = 1 ]; then
-        /bin/rm -f "$state/instance.lock.d/pid" "$state/instance.lock.d/pid.novo"
-        /bin/rmdir "$state/instance.lock.d" || return 1
-        break
-      fi
+  while ! tcf_trava_livre "$trava_instancia"; do
+    if [ $((tentativa % 20)) = 0 ]; then
+      pid=$(/bin/cat "$state/supervisor.pid" 2>/dev/null) || pid=
+      if tcf_supervisor_vivo "$pid"; then kill -TERM "$pid" 2>/dev/null || :; fi
     fi
     tentativa=$((tentativa + 1))
-    [ "$tentativa" -lt 50 ] || { tcf_erro 'Não foi possível provar a liberação da trava; nada será trocado ou removido.'; return 1; }
+    [ "$tentativa" -lt 60 ] || { tcf_erro 'O TCF Raio continua ligado (a trava de instância não foi solta); nada será trocado ou removido.'; return 1; }
     "$sleep_cmd" 0.1
   done
 }
 
-# Processos desta instalação (como o stop_ours do Linux): «$lib/node $lib/…» (agente, Configurações, executor de
+# Processos desta instalação (como o our_process do Linux): «$lib/node $lib/…» (agente, Configurações, executor de
 # processos duráveis, daemon do navegador) e o Electron da pasta vidro (com os auxiliares). Nunca um nome solto.
-# Fora de $( ): o bash 3.2 do Mac lê o «)» de um case dentro de $( ) como fim da substituição.
+# ps ilegível = «não sei»: devolve 1 e ninguém é morto. Fora de $( ) o case (bash 3.2).
 tcf_processos_desta_instalacao() {
+  tcf_j_saida=$(tcf_ps -axo pid=,args= 2>/dev/null) || return 1
+  [ -n "$tcf_j_saida" ] || return 1
   tcf_j_vidro="$base/vidro/electron/Electron.app/"
   tcf_j_node="$lib/node $lib/"
-  "$ps_cmd" -axo pid=,args= 2>/dev/null | while IFS= read -r tcf_j_linha; do
+  while IFS= read -r tcf_j_linha; do
     tcf_j_linha=${tcf_j_linha#"${tcf_j_linha%%[! ]*}"}
     tcf_j_pid=${tcf_j_linha%% *}
     tcf_j_cmd=${tcf_j_linha#* }
@@ -192,21 +167,28 @@ tcf_processos_desta_instalacao() {
     case "$tcf_j_cmd" in
       "$tcf_j_vidro"*|"$tcf_j_node"*) printf '%s ' "$tcf_j_pid" ;;
     esac
-  done
+  done <<EOF
+$tcf_j_saida
+EOF
   return 0
 }
 
-# TERM, espera curta e KILL só para quem ficou (aos 3 s). 1 = sobrou alguém (lista em tcf_j_restam).
+# TERM, espera curta e KILL só para quem ficou (aos 3 s). A cada volta a lista é REFEITA e só conta quem ainda
+# aparece nela com o caminho desta instalação (PID reaproveitado por outro programa não leva KILL), como o Linux.
+# 1 = sobrou alguém (lista em tcf_j_restam) ou o ps não pôde ser lido.
 tcf_parar_processos() {
   tcf_j_restam=
-  tcf_j_pids=$(tcf_processos_desta_instalacao)
+  tcf_j_pids=$(tcf_processos_desta_instalacao) || { tcf_j_restam=' (lista de processos ilegível)'; return 1; }
   [ -n "$tcf_j_pids" ] || return 0
   for tcf_j_pid in $tcf_j_pids; do kill -TERM "$tcf_j_pid" 2>/dev/null || :; done
   # Espera saírem (até 5 s): o Electron grava o perfil ao fechar e recriava vidro/perfil depois do rm.
   tcf_j_espera=0
   while :; do
+    tcf_j_agora=$(tcf_processos_desta_instalacao) || { tcf_j_restam=' (lista de processos ilegível)'; return 1; }
     tcf_j_restam=
-    for tcf_j_pid in $tcf_j_pids; do kill -0 "$tcf_j_pid" 2>/dev/null && tcf_j_restam="$tcf_j_restam $tcf_j_pid"; done
+    for tcf_j_pid in $tcf_j_pids; do
+      case " $tcf_j_agora " in *" $tcf_j_pid "*) kill -0 "$tcf_j_pid" 2>/dev/null && tcf_j_restam="$tcf_j_restam $tcf_j_pid" ;; esac
+    done
     [ -n "$tcf_j_restam" ] || return 0
     [ "$tcf_j_espera" -lt 50 ] || return 1
     [ "$tcf_j_espera" != 30 ] || kill -KILL $tcf_j_restam 2>/dev/null || :
@@ -215,29 +197,71 @@ tcf_parar_processos() {
   done
 }
 
+# Tarefas iniciadas pelo TCF Raio (processos duráveis) que ainda rodam: «pgid» por linha. O comando do usuário não
+# é morto na remoção (igual ao Linux); a remoção avisa quantas continuam e como encerrar.
+tcf_tarefas_vivas() {
+  [ -x "$lib/node" ] && [ -d "$state/processos" ] || return 0
+  "$lib/node" -e '
+    const fs = require("fs"), path = require("path"), raiz = process.argv[1];
+    for (const id of fs.readdirSync(raiz)) {
+      try {
+        const e = JSON.parse(fs.readFileSync(path.join(raiz, id, "estado.json"), "utf8"));
+        if (e.estado !== "rodando" || !Number.isSafeInteger(e.pgid) || e.pgid <= 1) continue;
+        process.kill(-e.pgid, 0);
+        console.log(e.pgid);
+      } catch {}
+    }' "$state/processos" 2>/dev/null || :
+}
+
+tcf_avisar_tarefas() {
+  [ -n "$1" ] || return 0
+  tcf_at_n=$(printf '%s\n' "$1" | /usr/bin/wc -l | /usr/bin/tr -d ' ')
+  tcf_at_cmd=
+  for tcf_at_g in $1; do tcf_at_cmd="$tcf_at_cmd -$tcf_at_g"; done
+  printf '%s\n' "Aviso: $tcf_at_n tarefa(s) iniciada(s) pelo TCF Raio continua(m) rodando neste Mac (o TCF Raio não encerra o que você pediu para rodar)." \
+    "Para encerrar agora, cole no Terminal: kill -TERM --$tcf_at_cmd" >&2
+}
+
 tcf_contem() {
   case "$1" in *"$2"*) return 0 ;; esac
   return 1
 }
 
-# Programa já apagado (remoção anterior cortada no fim): só o que é comprovadamente nosso sai.
+# Programa já apagado (remoção anterior cortada no fim): só o que é comprovadamente nosso sai — inclusive os
+# dados, quando a pessoa pediu --apagar-dados.
 tcf_remover_sobras() {
-  /bin/mkdir -p "$base"
-  tcf_trava_instalacao || { tcf_erro 'Instalação ou remoção já em andamento.'; return 1; }
   if [ -f "$plist" ]; then
     tcf_s_texto=$(/bin/cat "$plist" 2>/dev/null) || tcf_s_texto=
-    tcf_contem "$tcf_s_texto" '<string>br.com.tcfraio.agente</string>' || { tcf_trava_liberar "$base/instalacao.lock.d"; tcf_erro 'LaunchAgent alheio: remoção recusada'; return 1; }
+    tcf_contem "$tcf_s_texto" '<string>br.com.tcfraio.agente</string>' || { tcf_erro 'LaunchAgent alheio: remoção recusada'; return 1; }
     "$launchctl_cmd" bootout "$dominio" "$plist" >/dev/null 2>&1 || :
     /bin/rm -f "$plist"
   fi
   if [ -d "$app" ]; then
     tcf_s_texto=$(/bin/cat "$app/Contents/Info.plist" 2>/dev/null) || tcf_s_texto=
-    tcf_contem "$tcf_s_texto" '<string>br.com.tcfraio.app</string>' || { tcf_trava_liberar "$base/instalacao.lock.d"; tcf_erro 'Aplicativo alheio: remoção recusada'; return 1; }
+    tcf_contem "$tcf_s_texto" '<string>br.com.tcfraio.app</string>' || { tcf_erro 'Aplicativo alheio: remoção recusada'; return 1; }
     /bin/rm -rf "$app"
   fi
   [ -L "$base/vidro" ] || /bin/rm -rf "$base/vidro"
-  tcf_trava_liberar "$base/instalacao.lock.d"
-  printf '%s\n' 'TCF Raio removido. O estado só é apagado com --apagar-dados.'
+  tcf_apagar_dados_se_pedido
+  tcf_final_removido
+}
+
+# --apagar-dados leva só o que é do TCF: estado, perfis próprios do navegador e da janela (dentro de Application
+# Support/TCF Raio), registros e capturas.
+tcf_apagar_dados_se_pedido() {
+  [ "$apagar" = 1 ] || return 0
+  tcf_sem_links "$base"; tcf_sem_links "$logs"; tcf_sem_links "$HOME/Library/Caches/TCF Raio"
+  /bin/rm -rf "$state" "$base/chromium-perfil" "$base/janela-perfil" "$logs" "$HOME/Library/Caches/TCF Raio"
+}
+
+# Nunca diz «removido» com o vínculo ainda no disco quando a pessoa pediu para apagar.
+tcf_final_removido() {
+  if [ "$apagar" = 1 ]; then
+    [ ! -e "$state/vinculo.json" ] || { tcf_erro "Os dados não puderam ser apagados: $state continua no disco."; return 1; }
+    printf '%s\n' 'TCF Raio removido, com os dados.'
+  else
+    printf '%s\n' 'TCF Raio removido. O estado só é apagado com --apagar-dados.'
+  fi
 }
 
 tcf_remover() {
@@ -249,6 +273,8 @@ tcf_remover() {
   [ "$manter:$apagar" != 1:1 ] || { tcf_erro '--manter-vinculo e --apagar-dados são incompatíveis.'; return 1; }
   tcf_ambiente
   tcf_conferir_destinos
+  # Com a trava na mão (tcf_sob_trava): o que uma instalação morta deixou pela metade é arrumado antes de decidir.
+  tcf_recuperar_instalacao
   if [ ! -e "$lib" ]; then
     # Remoção interrompida depois de apagar o programa (ele sai por último): termina o que sobrou, sem node.
     tcf_remover_sobras
@@ -263,8 +289,6 @@ if(!['x64','arm64'].includes(p.arquitetura)||!/^0\.\d+\.\d+/.test(p.versao))thro
 if(existsSync(app)&&!/<key>CFBundleIdentifier<\/key>\s*<string>br\.com\.tcfraio\.app<\/string>/.test(readFileSync(join(app,'Contents/Info.plist'),'utf8')))throw Error('Aplicativo alheio: remoção recusada');
 if(existsSync(plist)&&!/<key>Label<\/key>\s*<string>br\.com\.tcfraio\.agente<\/string>/.test(readFileSync(plist,'utf8')))throw Error('LaunchAgent alheio: remoção recusada');
 CONFERIR
-  tcf_trava_instalacao || { tcf_erro 'Instalação ou remoção já em andamento.'; return 1; }
-  trap 'tcf_trava_liberar "$base/instalacao.lock.d"' EXIT
   trap 'exit 1' HUP INT TERM
   if [ "$manter" = 0 ]; then
     # 3 = este computador não estava vinculado: a própria linha já diz isso, sem o aviso do painel.
@@ -272,6 +296,7 @@ CONFERIR
     "$lib/node" "$lib/desktop.mjs" --desvincular </dev/null || tcf_r_codigo=$?
     case "$tcf_r_codigo" in 0|3) ;; *) printf '%s\n' 'Sem confirmação de desvínculo; use Revogar aparelho no painel.' >&2 ;; esac
   fi
+  tcf_tarefas=$(tcf_tarefas_vivas)
   tcf_parar
   # Como o Linux: nada é apagado com processo desta instalação rodando (janela, executor de processo
   # durável, daemon do navegador) — ele ficaria rodando de arquivos sumidos.
@@ -293,13 +318,16 @@ NOSSO
   # O programa sai por último: uma remoção cortada antes disso pode ser repetida com o mesmo comando.
   /bin/rm -f "$plist"
   /bin/rm -rf "$app" "$base/vidro" "$lib"
-  # --apagar-dados leva só o que é do TCF: estado, perfis próprios do navegador e da
-  # janela (dentro de Application Support/TCF Raio), registros e capturas.
-  if [ "$apagar" = 1 ]; then
-    tcf_sem_links "$base"; tcf_sem_links "$logs"; tcf_sem_links "$HOME/Library/Caches/TCF Raio"
-    /bin/rm -rf "$state" "$base/chromium-perfil" "$base/janela-perfil" "$logs" "$HOME/Library/Caches/TCF Raio"
-  fi
-  printf '%s\n' 'TCF Raio removido. O estado só é apagado com --apagar-dados.'
+  tcf_apagar_dados_se_pedido
+  tcf_final_removido
+  tcf_avisar_tarefas "$tcf_tarefas"
 }
 
-if [ "${TCF_MAC_BIBLIOTECA:-}" != 1 ]; then tcf_remover "$@"; fi
+# Entrada: sem a trava de instalação, roda de novo sob ela (lockf). TCF_MAC_ARRUMAR=1 (lançador): só arruma uma
+# instalação morta pela metade e sai.
+if [ "${TCF_MAC_BIBLIOTECA:-}" != 1 ]; then
+  if [ "${TCF_MAC_SOB_TRAVA:-}" != 1 ]; then tcf_sob_trava "$0" "$@"; fi
+  if [ "${TCF_MAC_ARRUMAR:-}" = 1 ]; then tcf_ambiente; tcf_recuperar_instalacao; exit 0; fi
+  apagar=0
+  tcf_remover "$@"
+fi

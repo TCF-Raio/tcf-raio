@@ -24,11 +24,10 @@ Atualizações preservam vínculo e permissões em
 ~/Library/Application Support/TCF Raio/estado (0700). A instalação troca o
 programa por renomeação; se --version ou o registro falhar, volta à cópia
 anterior. A instalação fecha a janela e os processos do TCF antes da troca;
-se algo não fechar, nada é trocado. Uma interrupção abrupta (queda de
-energia, kill -9) deixa instalacao.lock.d com o dono morto: a próxima
-instalação, remoção ou partida do TCF Raio arruma sozinha o que ficou pela
-metade (a cópia anterior volta só onde o destino sumiu) — o estado não é
-tocado.
+se algo não fechar, nada é trocado. Instalar, remover e o próprio TCF Raio
+usam travas do sistema (lockf): uma queda de energia ou kill -9 nunca deixa
+trava presa. O que uma instalação interrompida deixar pela metade é arrumado
+pela próxima instalação, remoção ou partida — o estado não é tocado.
 
 A janela de vidro usa o Electron oficial indicado em programa/vidro.json.
 Na instalação o zip da arquitetura é baixado, o tamanho e o SHA-256 são

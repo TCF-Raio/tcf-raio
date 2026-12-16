@@ -20,9 +20,15 @@ espera_janela() { # espera_janela <s>
 nossos() { /bin/ps -axo pid=,args= | grep -F -- "$lib/node $lib/" | grep -v grep; }
 # Impressão digital da CHAVE do aparelho em vinculo.json (o agente reescreve outros campos, como o estado do convite).
 soma() { node -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const k=c.privateKey??c.device??null;if(!k)process.exit(1);console.log(require("crypto").createHash("sha256").update(JSON.stringify(k)).digest("hex"))' "$1" 2>/dev/null; }
+# Como no Terminal de um Mac em português (h): o instalador roda com pt_BR; o launchd sobe o lançador sem idioma.
+pt() { LANG=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8 "$@"; }
 instalar() { # instalar <log>
   curl -fsSL "$site/instalar-mac.sh" -o "$RUNNER_TEMP/instalar-mac.sh"
-  TCF_RAIO_ORIGEM="$site" bash "$RUNNER_TEMP/instalar-mac.sh" >"$1" 2>&1
+  TCF_RAIO_ORIGEM="$site" pt bash "$RUNNER_TEMP/instalar-mac.sh" >"$1" 2>&1
+}
+instalar_fundo() { # instalar_fundo <log>: deixa em $! o PID
+  curl -fsSL "$site/instalar-mac.sh" -o "$RUNNER_TEMP/instalar-mac.sh"
+  TCF_RAIO_ORIGEM="$site" pt bash "$RUNNER_TEMP/instalar-mac.sh" >"$1" 2>&1 &
 }
 fechar_tudo() { # deixa o Mac sem TCF Raio rodando (agente e janela), como depois de um desligamento
   launchctl bootout "$dominio" "$plist" >/dev/null 2>&1 || true
@@ -39,7 +45,7 @@ a)
   rm -rf "$base/vidro"   # força o download do vidro de novo
   curl -fsSL "$site/instalar-mac.sh" -o "$RUNNER_TEMP/instalar-mac.sh"
   : >"$PROVAS/cenario-a-1.log"
-  TCF_RAIO_ORIGEM="$site" bash "$RUNNER_TEMP/instalar-mac.sh" >"$PROVAS/cenario-a-1.log" 2>&1 &
+  TCF_RAIO_ORIGEM="$site" pt bash "$RUNNER_TEMP/instalar-mac.sh" >"$PROVAS/cenario-a-1.log" 2>&1 &
   pai=$!
   pegou=0
   for _ in $(seq 1 1200); do
@@ -55,7 +61,7 @@ a)
   sleep 1
   echo "--- depois do kill -9 ---" >>"$PROVAS/cenario-a-1.log"
   ls -la "$base" >>"$PROVAS/cenario-a-1.log" 2>&1
-  if [ "$pegou" != 1 ] || [ ! -d "$base/instalacao.lock.d" ]; then falha "a) o kill -9 não pegou o meio do download (pegou=$pegou; trava: $(ls -d "$base/instalacao.lock.d" 2>&1))"; exit 0; fi
+  if [ "$pegou" != 1 ] || ! ls -d "$base"/.instalacao.* >/dev/null 2>&1; then falha "a) o kill -9 não pegou o meio do download (pegou=$pegou; diário: $(ls -d "$base"/.instalacao.* 2>&1))"; exit 0; fi
   instalar "$PROVAS/cenario-a-2.log"; codigo=$?
   echo "código $codigo" >>"$PROVAS/cenario-a-2.log"
   if [ "$codigo" != 0 ]; then falha "a) 2ª instalação depois do kill -9 saiu com $codigo"; exit 0; fi
@@ -63,7 +69,7 @@ a)
   espera_janela 45 && j=1 || j=0
   bash ci-mac/provas.sh foto 10a-depois-do-kill9
   depois=$(soma "$estado/vinculo.json")
-  sobras=$(ls -d "$base"/.instalacao.* "$base/instalacao.lock.d" 2>/dev/null | wc -l | tr -d ' ')
+  sobras=$(ls -d "$base"/.instalacao.* 2>/dev/null | wc -l | tr -d ' ')
   vidro=$(cat "$base/vidro/electron/tcf-runtime.txt" 2>/dev/null | cut -c1-12)
   if [ "$j" = 1 ] && [ "$antes" = "$depois" ] && [ -n "$antes" ] && [ "$sobras" = 0 ] && [ -n "$vidro" ]; then
     ok "a) kill -9 no download do vidro → 2ª instalação terminou, janela na tela, mesma chave do aparelho em vinculo.json (sha ${antes:0:12}), sem trava/diário, vidro instalado"
@@ -158,6 +164,72 @@ e)
   if [ "$c1$c2$c3$c4" = 0000 ] && [ "$j" = 1 ] && [ "$resto" = 0 ] && [ ! -e "$lib" ] && [ ! -e "$plist" ]; then
     ok "e) instalar 2× seguidas (janela na tela) e desinstalar 2× → todos com código 0, nada sobrou"
   else falha "e) códigos $c1 $c2 $c3 $c4, janela=$j, processos=$resto"; fi
+  ;;
+f)
+  # Dois instaladores ao mesmo tempo: um termina, o outro recusa com mensagem clara; nada corrompe.
+  antes=$(soma "$estado/vinculo.json")
+  rm -rf "$base/vidro"   # o primeiro demora (baixa o vidro de novo)
+  instalar_fundo "$PROVAS/cenario-f-1.log"; primeiro=$!
+  for _ in $(seq 1 400); do grep -q 'TCF Raio Desktop' "$PROVAS/cenario-f-1.log" && break; sleep 0.05; done
+  instalar "$PROVAS/cenario-f-2.log"; c2=$?
+  wait "$primeiro"; c1=$?
+  depois=$(soma "$estado/vinculo.json")
+  sobras=$(ls -d "$base"/.instalacao.* 2>/dev/null | wc -l | tr -d ' ')
+  espera_janela 45 && j=1 || j=0
+  if [ "$c1" = 0 ] && [ "$c2" != 0 ] && grep -q 'Outra instalação ou remoção do TCF Raio está em andamento' "$PROVAS/cenario-f-2.log" && [ "$sobras" = 0 ] && [ "$j" = 1 ] && [ "$antes" = "$depois" ]; then
+    ok "f) dois instaladores juntos → o 1º terminou (0), o 2º recusou ($c2) com «Outra instalação ou remoção… em andamento»; sem diário, janela na tela, mesma chave"
+  else falha "f) c1=$c1 c2=$c2 sobras=$sobras janela=$j mesma_chave=$([ -n "$antes" ] && [ "$antes" = "$depois" ] && echo sim || echo não)"; fi
+  ;;
+g)
+  # Ícone clicado durante uma reinstalação, no meio do download do vidro: o instalador vivo termina intacto.
+  rm -rf "$base/vidro"
+  instalar_fundo "$PROVAS/cenario-g-1.log"; inst=$!
+  for _ in $(seq 1 600); do grep -q 'Baixando a janela' "$PROVAS/cenario-g-1.log" && break; sleep 0.05; done
+  grep -q 'Baixando a janela' "$PROVAS/cenario-g-1.log" || { falha "g) o download do vidro não começou"; wait "$inst"; exit 0; }
+  # Pelo Finder/launchd: sem idioma, outro fuso.
+  env -u LANG -u LC_ALL TZ=Asia/Tokyo "$HOME/Applications/TCF Raio.app/Contents/MacOS/tcf-raio-agent" >"$PROVAS/cenario-g-icone.log" 2>&1; ci=$?
+  diario=$(ls -d "$base"/.instalacao.* 2>/dev/null | wc -l | tr -d ' ')
+  wait "$inst"; c=$?
+  sobras=$(ls -d "$base"/.instalacao.* 2>/dev/null | wc -l | tr -d ' ')
+  vidro=$(cat "$base/vidro/electron/tcf-runtime.txt" 2>/dev/null | cut -c1-12)
+  espera_janela 45 && j=1 || j=0
+  bash ci-mac/provas.sh foto 10g-icone-na-reinstalacao
+  if [ "$c" = 0 ] && grep -q 'instalação em andamento' "$PROVAS/cenario-g-icone.log" && [ "$diario" -ge 1 ] && [ "$sobras" = 0 ] && [ -n "$vidro" ] && [ "$j" = 1 ] && ! grep -q 'parou no meio' "$PROVAS/cenario-g-1.log"; then
+    ok "g) ícone no meio do download do vidro → «instalação em andamento» (código $ci), o diário do instalador ficou intacto, a instalação terminou com o vidro e a janela"
+  else falha "g) instalador=$c ícone=$ci [$(head -c 200 "$PROVAS/cenario-g-icone.log")] diario_durante=$diario sobras=$sobras vidro=[$vidro] janela=$j"; fi
+  ;;
+h)
+  # Instalador com pt_BR no Terminal × launchd sem idioma: nenhuma trava viva é tomada por diferença de idioma/fuso.
+  instalar "$PROVAS/cenario-h.log"; c=$?
+  espera_janela 45 && j=1 || j=0
+  amb=$(launchctl print "$dominio/br.com.tcfraio.agente" 2>/dev/null | grep -cE 'LANG|LC_ALL' | tr -d ' ')
+  if [ "$c" = 0 ] && [ "$j" = 1 ] && ! grep -q 'parou no meio' "$PROVAS/cenario-h.log"; then
+    ok "h) instalação com LANG=pt_BR.UTF-8 (launchd do agente sem idioma: $amb linhas LANG/LC_ALL) → código 0, janela, nenhuma «recuperação» indevida"
+  else falha "h) código $c janela=$j"; fi
+  ;;
+j)
+  # kill -9 no lançador (lockf + supervisor) e no agente: o launchd liga de novo sozinho.
+  antes=$(pgrep -f "$lib/node $lib/desktop.mjs" | head -1)
+  job=$(launchctl list | awk '$3=="br.com.tcfraio.agente"{print $1}')
+  sup=$(pgrep -f "tcf-raio-agent --supervisionado" | tr '\n' ' ')
+  kill -9 $job $sup $antes 2>/dev/null
+  echo "kill -9: lockf=$job supervisor=[$sup] agente=$antes" >"$PROVAS/cenario-j.log"
+  novo=
+  for _ in $(seq 1 45); do novo=$(pgrep -f "$lib/node $lib/desktop.mjs --segundo-plano" | head -1); [ -n "$novo" ] && [ "$novo" != "$antes" ] && break; novo=; sleep 1; done
+  bash ci-mac/provas.sh processos 10j-depois-do-kill9 >>"$PROVAS/cenario-j.log"
+  if [ -n "$antes" ] && [ -n "$novo" ]; then ok "j) kill -9 em lockf/supervisor/agente → o launchd religou sozinho (agente $antes → $novo), sem colher trava nenhuma"
+  else falha "j) antes=[$antes] novo=[$novo] job=[$job]"; fi
+  ;;
+i)
+  # desinstalar --apagar-dados depois de uma remoção interrompida (programa já apagado): estado/ some.
+  launchctl bootout "$dominio" "$plist" >/dev/null 2>&1 || true
+  pkill -TERM -f "$lib/node $lib/" 2>/dev/null || true; pkill -TERM -f "$base/vidro/electron/Electron.app/" 2>/dev/null || true; sleep 3
+  pacote=$(mktemp -d); curl -fsSL "$site/download/tcf-raio-macos-$TCF_ARCH-latest.tar.gz" | tar -xz -C "$pacote"
+  rm -rf "$lib"   # remoção cortada depois de apagar o programa
+  /bin/sh "$pacote/TCF Raio/desinstalar.sh" --apagar-dados >"$PROVAS/cenario-i.log" 2>&1; c=$?
+  if [ "$c" = 0 ] && [ ! -e "$estado" ] && grep -q 'removido, com os dados' "$PROVAS/cenario-i.log" && [ ! -e "$plist" ]; then
+    ok "i) --apagar-dados depois de remoção interrompida → estado/ apagado e só então «removido, com os dados»"
+  else falha "i) código $c estado_existe=$([ -e "$estado" ] && echo sim || echo não) [$(head -c 200 "$PROVAS/cenario-i.log")]"; fi
   ;;
 esac
 exit 0
