@@ -523,6 +523,31 @@ export async function fecharJanelaAnterior(estado, { pidEsperado, ler = readFile
   } catch { return false; }
 }
 
+/**
+ * Traz para a frente a janela de vidro que já está aberta, sem fechar e reabrir (como o Windows e o Linux). A janela
+ * sabe vir para a frente sozinha: recebe SIGUSR2 (janela-vidro/painel.cjs). Só a janela desta instalação, conferida
+ * pela linha de comando inteira (runtime, perfil, painel.cjs e endereço local). false: não há janela nossa, ou é a
+ * janela comum (um navegador não tem como ser puxado de fora sem Acessibilidade) — aí quem chama abre outra.
+ */
+export async function trazerJanelaParaFrente(estado, { vidro, ler = readFile, linha = linhaDeComandoDoPid, matar = process.kill,
+  env = process.env, programa: pastaPrograma = dirname(process.execPath) } = {}) {
+  if (vidro === false) return false;
+  try {
+    const texto = String(await ler(join(estado, arquivoPid), "utf8")).trim();
+    if (!/^[1-9]\d*$/.test(texto)) return false;
+    const pid = Number(texto);
+    if (!pidValido(pid) || pid === 1 || pid === process.pid) return false;
+    const linhas = await linha(pid);
+    if (linhas.length !== 1) return false;
+    const comando = linhas[0];
+    const inicio = executavelVidro(env) + " --user-data-dir=" + join(pastaVidro(env), "perfil") +
+      " " + join(pastaPrograma, "janela-vidro/painel.cjs") + " ";
+    if (!comando.startsWith(inicio) || comando !== inicio + enderecoLocal(comando.slice(inicio.length)).href) return false;
+    await matar(pid, "SIGUSR2");
+    return true;
+  } catch { return false; }
+}
+
 const perfilChromium = env => join(suporte(pastaPessoal(env)), "chromium-perfil");
 export function abrirNavegadorTcf({ extensao, pagina, publicKey, abertura, gravarPrograma = gravarProgramaNaExtensao,
   copiar = copiarExtensaoParaPerfil, renovar = renovarExtensaoNoPerfil, env = process.env, existe = existsSync, spawnImpl = spawn } = {}) {

@@ -183,6 +183,20 @@ app.whenReady().then(() => {
       diario("não estava por cima: pedido repetido; agora " + janela.isAlwaysOnTop());
     }, ms);
   };
+  // Mac: o programa pede «para a frente» com SIGUSR2 (o equivalente do SetForegroundWindow do Windows; o Linux faz o
+  // mesmo). Clicar no ícone com a janela aberta trazia uma janela NOVA (a antiga fechava): agora a mesma vem para a
+  // frente, com foco. Com a cápsula ou o painel por cima ligados, só sobe sem tomar o foco do Chrome do robô.
+  const paraFrente = () => {
+    if (encerrando || janela.isDestroyed()) return;
+    if (emCapsula || painelAtivo) return ficarPorCima();
+    if (janela.isMinimized()) janela.restore();
+    janela.show();
+    try { app.focus({ steal: true }); } catch {}
+    janela.focus();
+    janela.moveTop();
+    diario("para a frente (SIGUSR2)");
+  };
+  if (MAC) process.on?.("SIGUSR2", paraFrente);
   ipcMain.on("tcf-por-cima", (evento, ligar) => {
     if (!daPagina(evento) || typeof ligar !== "boolean" || painelAtivo === ligar) return;
     painelAtivo = ligar;

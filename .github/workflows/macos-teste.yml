@@ -64,6 +64,7 @@ jobs:
             /bin/launchctl print "gui/$(id -u)" 2>&1 | head -5; } 2>&1 | tee "$P/ambiente.txt"
           node scripts/macos/sonda-real.mjs > "$P/sonda-real.json" 2> "$P/sonda-real.err"; echo "sonda: código $?"; cat "$P/sonda-real.json"; cat "$P/sonda-real.err"
           swiftc -O ci-mac/janelas.swift -o "$RUNNER_TEMP/janelas" && echo "JANELAS=$RUNNER_TEMP/janelas" >> "$GITHUB_ENV"
+          swiftc -O ci-mac/clicar.swift -o "$RUNNER_TEMP/clicar" && echo "CLICAR=$RUNNER_TEMP/clicar" >> "$GITHUB_ENV"
 
       - name: Foto antes de instalar
         if: always()
@@ -99,7 +100,7 @@ jobs:
           cp "$pacote" "$site/download/tcf-raio-macos-$TCF_ARCH-latest.tar.gz"
           (cd "$site/download" && shasum -a 256 "tcf-raio-macos-$TCF_ARCH-latest.tar.gz" > "tcf-raio-macos-$TCF_ARCH-latest.tar.gz.sha256")
           cp site/instalar-mac.sh "$site/instalar-mac.sh"
-          cd "$site" && nohup python3 -m http.server "$PORTA" --bind 127.0.0.1 > "$RUNNER_TEMP/http.log" 2>&1 &
+          nohup node ci-mac/servidor.mjs "$site" "$PORTA" > "$RUNNER_TEMP/http.log" 2>&1 &
           sleep 2; curl -fsSI "http://127.0.0.1:$PORTA/instalar-mac.sh" | head -1
 
       - name: c) Instalar como o cliente (curl … | bash), HOME real
@@ -147,9 +148,18 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
+          pid_de() { "$JANELAS" | awk -F'\t' '$3=="\"TCF Raio\"" {print $1}' | tr '\n' ' '; }
+          antes=$(pid_de)
+          # Uma janela do Finder por cima da do TCF Raio; depois o ícone deve trazer a MESMA janela para a frente.
+          open "$HOME"; sleep 4; bash ci-mac/provas.sh foto 05a-finder-por-cima
           open "$HOME/Applications/TCF Raio.app"; echo "open: $?"
-          sleep 12; bash ci-mac/provas.sh foto 05-apos-abrir-icone
+          sleep 8; bash ci-mac/provas.sh foto 05-apos-abrir-icone
           bash ci-mac/provas.sh processos 05-apos-abrir-icone
+          depois=$(pid_de)
+          frente=$(lsappinfo info -only name "$(lsappinfo front)" | tr -d '\n')
+          { echo "PID da janela TCF Raio antes: [$antes] depois: [$depois]; app na frente: $frente"
+            if [ -n "$antes" ] && [ "$antes" = "$depois" ]; then echo 'RESULTADO: mesma janela (não fechou nem reabriu)'; else echo 'RESULTADO: janela trocada ou ausente'; fi
+          } | tee "$PROVAS/icone-mesma-janela.txt"
 
       - name: e2) Fechar a janela e religar o agente pelo LaunchAgent (novo login simulado)
         if: always()
@@ -185,6 +195,26 @@ jobs:
           sleep 15; bash ci-mac/provas.sh foto 08-apos-2a-instalacao
           bash ci-mac/provas.sh processos 08-apos-2a-instalacao
           bash ci-mac/provas.sh estado 08-apos-2a-instalacao
+
+      - name: f1b) Clicar em «Ligar este computador» (clique de mouse real) e ver o que abre
+        if: always()
+        continue-on-error: true
+        run: |
+          open "$HOME/Applications/TCF Raio.app"; sleep 6
+          linha=$("$JANELAS" | awk -F'\t' '$3=="\"TCF Raio\""' | head -1)
+          echo "janela: $linha" | tee "$PROVAS/clique-ligar.txt"
+          if [ -z "$linha" ]; then echo 'sem janela do TCF Raio para clicar' | tee -a "$PROVAS/clique-ligar.txt"; exit 0; fi
+          xy=$(echo "$linha" | cut -f5); wh=$(echo "$linha" | cut -f6)
+          x=${xy%,*}; y=${xy#*,}; w=${wh%x*}; h=${wh#*x}
+          # O botão fica no centro, a 55% da altura (medido nas fotos 1024x768 e 1920x1080).
+          cx=$(( x + w / 2 )); cy=$(( y + h * 55 / 100 ))
+          bash ci-mac/provas.sh foto 08b-antes-de-clicar
+          "$CLICAR" "$cx" "$cy" 2>&1 | tee -a "$PROVAS/clique-ligar.txt"
+          sleep 12; bash ci-mac/provas.sh foto 08c-apos-clicar-ligar
+          grep -E 'Safari|Chrome' "$PROVAS/janelas-08c-apos-clicar-ligar.txt" | tee -a "$PROVAS/clique-ligar.txt" || echo 'nenhum navegador abriu' | tee -a "$PROVAS/clique-ligar.txt"
+          (timeout 15 osascript -e 'tell application "Safari" to get URL of front document' 2>&1 || echo 'URL do Safari indisponível (automação não permitida?)') | sed -E 's/([?&#][^=]*=)[^&]*/\1…/g' | tee -a "$PROVAS/clique-ligar.txt"
+          sleep 8; bash ci-mac/provas.sh foto 08d-navegador
+          bash ci-mac/provas.sh estado 08d-navegador
 
       - name: f2) Desinstalar (comando das instruções) e ver o que sobra
         if: always()

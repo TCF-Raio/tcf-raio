@@ -474,7 +474,10 @@ export async function servePermissions({
         ["baixando", "verificando", "extraindo"].includes(instalacao?.fase)) return teto ? adiarTeto() : touch();
     // Primeiros passos por terminar e a tela ainda viva: a janela não some no meio do caminho
     // (a pessoa ficava com o site mandando olhar uma janela que tinha fechado). Confere de novo em 1 min.
-    if (teto && entered && !saiu && estado.vinculado && estado.primeirosPassos &&
+    // Computador fora da conta (inclusive depois de uma recusa, como «limite de computadores»): a janela à vista é o
+    // único lugar que diz o que fazer. O teto a fechava aos 30 min e o site ficava em «Confirme no computador» sem
+    // janela nenhuma (VM Ubuntu, 16/12/2026).
+    if (teto && entered && !saiu && (!estado.vinculado || estado.primeirosPassos) &&
         [...janelas.values()].some(j => j.ativa && Date.now() - j.visto < 180_000)) {
       if (!closing) absolute = setTimeout(() => verificarInatividade(true).catch(adiarTeto), 60_000);
       return;

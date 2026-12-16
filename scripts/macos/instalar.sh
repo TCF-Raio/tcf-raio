@@ -21,15 +21,16 @@ arch_pacote=$(/usr/bin/sed -n 's/^.*"arquitetura"[[:space:]]*:[[:space:]]*"\([^"
 case "$arch_pacote:$arquitetura" in x64:x86_64|arm64:arm64) ;; *) tcf_erro 'arquitetura do pacote incompatível com o computador.'; exit 1 ;; esac
 major=${versao_macos%%.*}
 case "$major" in ''|*[!0-9]*) tcf_erro 'Versão do macOS inválida.'; exit 1 ;; esac
-[ "$major" -ge 11 ] || { tcf_erro 'Exige macOS 11.0 ou posterior.'; exit 1; }
+# macOS 12 é o mínimo do Electron 38 (a janela de vidro) e o único caminho testado. Recusa antes de criar qualquer pasta.
+[ "$major" -ge 12 ] || { tcf_erro "precisa do macOS 12 (Monterey) ou mais novo; este Mac está no macOS $versao_macos. Atualize em Ajustes do Sistema › Atualização de Software. Nada foi instalado."; exit 1; }
 # A versão mínima e o Node são metadados do build; não vêm do serviço nem do vínculo.
 "$source/node" --input-type=module - "$source/pacote-macos.json" "$arquitetura" "$versao_macos" <<'PLATAFORMA'
 import{readFileSync}from'node:fs';
 const [arquivo,maquina,sistema]=process.argv.slice(2),p=JSON.parse(readFileSync(arquivo));
 const esperado={x64:'x86_64',arm64:'arm64'}[p.arquitetura];
 if(!esperado||maquina!==esperado)throw Error('arquitetura do pacote incompatível com o computador');
-if(p.minimo!=='11.0'||!/^22\.\d+\.\d+$/.test(p.node)||p.node!==process.versions.node)throw Error('Metadados de runtime inválidos');
-if(!/^\d+\.\d+(?:\.\d+)?$/.test(sistema)||Number(sistema.split('.')[0])<11)throw Error('Exige macOS 11.0 ou posterior');
+if(p.minimo!=='12.0'||!/^22\.\d+\.\d+$/.test(p.node)||p.node!==process.versions.node)throw Error('Metadados de runtime inválidos');
+if(!/^\d+\.\d+(?:\.\d+)?$/.test(sistema)||Number(sistema.split('.')[0])<12)throw Error('Precisa do macOS 12 ou mais novo');
 PLATAFORMA
 /bin/mkdir -p "$base"
 /bin/mkdir "$base/instalacao.lock.d" 2>/dev/null || { tcf_erro 'Outra instalação está em andamento.'; exit 1; }
@@ -204,6 +205,37 @@ tcf_vidro_link_ok() {
   return 1
 }
 
+# Nome «TCF Raio» na barra de menus e no Dock: o título vem do Info.plist do runtime (app.setName só muda os itens do
+# menu). Troca CFBundleName/CFBundleDisplayName e refaz a assinatura ad hoc do bundle inteiro (--deep, de dentro para
+# fora): o zip oficial não tem Developer ID (arm64: ad hoc do linker; Intel: nenhuma). Se algo falhar, o Info.plist
+# original volta, a assinatura é refeita sobre ele e a janela segue com o nome «Electron» — nunca deixa de abrir.
+tcf_vidro_nome() {
+  tcf_n_app=$1
+  tcf_n_copia=$2
+  tcf_n_pb=/usr/libexec/PlistBuddy
+  tcf_n_cs=/usr/bin/codesign
+  if [ "${TCF_MAC_TESTE:-}" = 1 ]; then
+    tcf_n_pb=${TCF_MAC_TESTE_PLISTBUDDY:-/nao-existe}
+    tcf_n_cs=${TCF_MAC_TESTE_CODESIGN:-/nao-existe}
+  fi
+  [ -x "$tcf_n_pb" ] && [ -x "$tcf_n_cs" ] || return 0
+  tcf_n_plist="$tcf_n_app/Contents/Info.plist"
+  [ -f "$tcf_n_plist" ] && [ ! -L "$tcf_n_plist" ] || return 0
+  /bin/cp "$tcf_n_plist" "$tcf_n_copia" || return 0
+  if "$tcf_n_pb" -c 'Set :CFBundleName TCF Raio' "$tcf_n_plist" >/dev/null 2>&1 &&
+     { "$tcf_n_pb" -c 'Set :CFBundleDisplayName TCF Raio' "$tcf_n_plist" >/dev/null 2>&1 ||
+       "$tcf_n_pb" -c 'Add :CFBundleDisplayName string TCF Raio' "$tcf_n_plist" >/dev/null 2>&1; } &&
+     "$tcf_n_cs" --force --deep --sign - "$tcf_n_app" >/dev/null 2>&1; then
+    /bin/rm -f "$tcf_n_copia"
+    return 0
+  fi
+  printf '%s\n' 'Aviso: a janela vai aparecer com o nome «Electron» na barra de menus.' >&2
+  /bin/cp "$tcf_n_copia" "$tcf_n_plist" || return 0
+  "$tcf_n_cs" --force --deep --sign - "$tcf_n_app" >/dev/null 2>&1 || :
+  /bin/rm -f "$tcf_n_copia"
+  return 0
+}
+
 tcf_vidro() {
   [ "${TCF_RAIO_SEM_VIDRO:-}" = 1 ] && return 0
   vidro="$base/vidro"
@@ -315,6 +347,7 @@ try {
   tcf_v_bin="$tcf_v_app/Contents/MacOS/Electron"
   [ -f "$tcf_v_bin" ] && [ ! -L "$tcf_v_bin" ] && [ -x "$tcf_v_bin" ] || { tcf_vidro_falha; return 0; }
   /bin/chmod -R go-w "$tcf_v_novo" || { tcf_vidro_falha; return 0; }
+  tcf_vidro_nome "$tcf_v_app" "$vidro/preparo/Info.plist.original"
   # Selo fora do bundle, sem quebra de linha: «versão sha256».
   printf '%s' "$tcf_v_selo" > "$tcf_v_novo/tcf-runtime.txt" || { tcf_vidro_falha; return 0; }
   if [ -d "$vidro/electron" ]; then

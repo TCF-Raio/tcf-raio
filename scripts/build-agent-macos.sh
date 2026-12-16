@@ -118,7 +118,7 @@ node --input-type=module - "$lib" "$pkg" "$arch" "$version" "$app_version" "$nod
 import{readFileSync,writeFileSync}from'node:fs';
 import{join}from'node:path';
 const [lib,pkg,arquitetura,versao,appVersao,node]=process.argv.slice(2);
-writeFileSync(join(lib,'pacote-macos.json'),JSON.stringify({arquitetura,versao,node,minimo:'11.0'})+'\n');
+writeFileSync(join(lib,'pacote-macos.json'),JSON.stringify({arquitetura,versao,node,minimo:'12.0'})+'\n');
 writeFileSync(join(pkg,'TCF Raio.app/Contents/Info.plist'),readFileSync('scripts/macos/Info.plist','utf8').replaceAll('@VERSAO@',appVersao));
 // O modelo incluído também é um plist válido; o instalador usa os marcadores para caminhos absolutos.
 writeFileSync(join(lib,'br.com.tcfraio.agente.plist'),readFileSync('scripts/macos/br.com.tcfraio.agente.plist','utf8').replaceAll('@RUN_AT_LOAD@','<true/>'));
