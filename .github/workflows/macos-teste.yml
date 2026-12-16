@@ -66,6 +66,15 @@ jobs:
           swiftc -O ci-mac/janelas.swift -o "$RUNNER_TEMP/janelas" && echo "JANELAS=$RUNNER_TEMP/janelas" >> "$GITHUB_ENV"
           swiftc -O ci-mac/clicar.swift -o "$RUNNER_TEMP/clicar" && echo "CLICAR=$RUNNER_TEMP/clicar" >> "$GITHUB_ENV"
 
+      - name: Chrome já aberto uma vez (como num Mac em uso; tira a verificação de 1ª abertura do Gatekeeper do caminho)
+        continue-on-error: true
+        run: |
+          ls -d "/Applications/Google Chrome.app" || exit 0
+          open -a "Google Chrome" --args --no-first-run --no-default-browser-check
+          for i in $(seq 1 30); do "$JANELAS" | grep -q $'\tGoogle Chrome\t' && break; sleep 2; done
+          "$JANELAS" | grep 'Google Chrome' || echo 'Chrome sem janela'
+          sleep 5; osascript -e 'quit app "Google Chrome"'; sleep 3
+
       - name: Foto antes de instalar
         if: always()
         continue-on-error: true
@@ -210,10 +219,18 @@ jobs:
           cx=$(( x + w / 2 )); cy=$(( y + h * 55 / 100 ))
           bash ci-mac/provas.sh foto 08b-antes-de-clicar
           "$CLICAR" "$cx" "$cy" 2>&1 | tee -a "$PROVAS/clique-ligar.txt"
-          sleep 12; bash ci-mac/provas.sh foto 08c-apos-clicar-ligar
-          grep -E 'Safari|Chrome' "$PROVAS/janelas-08c-apos-clicar-ligar.txt" | tee -a "$PROVAS/clique-ligar.txt" || echo 'nenhum navegador abriu' | tee -a "$PROVAS/clique-ligar.txt"
-          (timeout 15 osascript -e 'tell application "Safari" to get URL of front document' 2>&1 || echo 'URL do Safari indisponível (automação não permitida?)') | sed -E 's/([?&#][^=]*=)[^&]*/\1…/g' | tee -a "$PROVAS/clique-ligar.txt"
-          sleep 8; bash ci-mac/provas.sh foto 08d-navegador
+          sleep 4; bash ci-mac/provas.sh foto 08c-apos-clicar-ligar
+          # Espera até 60 s por uma janela de navegador (o agente abre no Chrome quando ele existe).
+          for i in $(seq 1 30); do "$JANELAS" | grep -qE $'\t(Google Chrome|Safari)\t' && break; sleep 2; done
+          "$JANELAS" | grep -E 'Google Chrome|Safari' | tee -a "$PROVAS/clique-ligar.txt" || echo 'nenhum navegador abriu em 60 s' | tee -a "$PROVAS/clique-ligar.txt"
+          # Endereço da aba (sem os valores da consulta). macOS não tem timeout: perl alarm.
+          for app in "Google Chrome" Safari; do
+            if [ "$app" = Safari ]; then q='tell application "Safari" to get URL of front document'; else q='tell application "Google Chrome" to get URL of active tab of front window'; fi
+            pgrep -xq "$app" || continue
+            u=$(perl -e 'alarm 15; exec @ARGV' osascript -e "$q" 2>&1) || u="(automação recusada ou sem resposta: $u)"
+            echo "URL em $app: $u" | sed -E 's/([?&#][^=&]*=)[^&]*/\1…/g' | tee -a "$PROVAS/clique-ligar.txt"
+          done
+          bash ci-mac/provas.sh foto 08d-navegador
           bash ci-mac/provas.sh estado 08d-navegador
 
       - name: f2) Desinstalar (comando das instruções) e ver o que sobra

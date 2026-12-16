@@ -13,7 +13,7 @@ case "$acao" in
     frente=$(/usr/bin/lsappinfo front 2>/dev/null)
     echo "app na frente: $(/usr/bin/lsappinfo info -only name "$frente" 2>/dev/null | tr -d '\n')" >> "$PROVAS/janelas-$nome.txt"
     for pid in $(awk -F'\t' '$3=="\"TCF Raio\"" {print $1}' "$PROVAS/janelas-$nome.txt"); do
-      echo "nome registrado do pid $pid (Dock/menus): $(/usr/bin/lsappinfo info -only name -app "pid=$pid" 2>/dev/null | tr -d '\n')" >> "$PROVAS/janelas-$nome.txt"
+      echo "nome registrado do pid $pid (Dock/menus): $(/usr/bin/lsappinfo info -only name "$(/usr/bin/lsappinfo find pid="$pid" 2>/dev/null)" 2>/dev/null | tr -d '\n')" >> "$PROVAS/janelas-$nome.txt"
     done
     echo "--- janelas na tela ($nome) ---"; cat "$PROVAS/janelas-$nome.txt"
     ;;
