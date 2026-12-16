@@ -10,8 +10,16 @@ export UV_THREADPOOL_SIZE=16
 case "${1:-}" in --permissoes|--version) exec "$lib/node" "$lib/desktop.mjs" "$@" ;; esac
 # bootstrap pode executar o lançador antes de o instalador limpar seu diário.
 # Em segundo plano espera essa limpeza; uma abertura manual informa a ocupação.
+instalando="$HOME/Library/Application Support/TCF Raio/instalacao.lock.d"
+# Trava de instalação cujo dono morreu (kill -9, queda de energia): a mesma rotina do instalador arruma o que
+# ficou pela metade (completa as trocas, sem tocar no estado) e libera a trava. Em subshell: a biblioteca usa set -e.
+recuperar_instalacao() {
+  [ -f "$lib/desinstalar.sh" ] || return 1
+  ( TCF_MAC_BIBLIOTECA=1; . "$lib/desinstalar.sh" && tcf_ambiente && tcf_trava_orfa "$instalando" && tcf_recuperar_instalacao ) 2>/dev/null
+}
 espera=0
-while [ -d "$HOME/Library/Application Support/TCF Raio/instalacao.lock.d" ]; do
+while [ -d "$instalando" ]; do
+  if [ $((espera % 10)) = 0 ] && recuperar_instalacao; then continue; fi
   [ "${1:-}" = --segundo-plano ] || { echo 'TCF Raio: instalação em andamento.' >&2; exit 0; }
   espera=$((espera + 1))
   # Saída diferente de zero: o launchd (KeepAlive SuccessfulExit=false) tenta de novo em 10 s. Com 0 o agente
@@ -34,30 +42,49 @@ while ! /bin/mkdir "$lock" 2>/dev/null; do
   pid=$(/bin/cat "$lock/pid" 2>/dev/null) || pid=
   case "$pid" in *[!0-9]*) pid= ;; esac
   if vivo "$pid"; then exec "$lib/node" "$lib/desktop.mjs" --ja-em-execucao "$@"; fi
-  # PID ausente pode ser o intervalo entre mkdir e gravação; nunca roubar essa trava.
-  if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && /bin/mkdir "$state/instance.reap.d" 2>/dev/null; then
+  # Dono que não é este lançador: morto, PID reaproveitado por outro programa depois de um boot (vivo, mas o
+  # comando não é o lançador desta instalação) ou PID vazio que continua vazio por 2 s (corte entre o mkdir e a
+  # gravação, que é atômica). A trava é colhida — o Linux usa flock, que o sistema solta sozinho.
+  colher=1
+  [ -n "$pid" ] || [ "$tentativa" -ge 20 ] || colher=0
+  reap="$state/instance.reap.d"
+  if [ -d "$reap" ] && [ -n "$(/usr/bin/find "$reap" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then /bin/rmdir "$reap" 2>/dev/null || :; fi
+  if [ "$colher" = 1 ] && /bin/mkdir "$reap" 2>/dev/null; then
     atual=$(/bin/cat "$lock/pid" 2>/dev/null) || atual=
-    if [ "$atual" = "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-      /bin/rm -f "$lock/pid"
+    case "$atual" in *[!0-9]*) atual= ;; esac
+    if [ "$atual" = "$pid" ] && ! vivo "$pid"; then
+      /bin/rm -f "$lock/pid" "$lock/pid.novo"
       /bin/rmdir "$lock" 2>/dev/null || :
     fi
-    /bin/rmdir "$state/instance.reap.d" || exit 1
+    /bin/rmdir "$reap" || exit 1
   fi
   tentativa=$((tentativa + 1))
-  [ "$tentativa" -lt 30 ] || { echo 'TCF Raio: trava sem dono comprovado; abertura recusada.' >&2; exit 1; }
+  [ "$tentativa" -lt 40 ] || { echo 'TCF Raio: trava sem dono comprovado; abertura recusada.' >&2; exit 1; }
   /bin/sleep 0.1
 done
-printf '%s\n' "$$" >"$lock/pid"
+printf '%s\n' "$$" >"$lock/pid.novo" && /bin/mv -f "$lock/pid.novo" "$lock/pid"
 filho=
 parar=0
-limpar() { /bin/rm -f "$lock/pid"; /bin/rmdir "$lock" 2>/dev/null || :; }
+limpar() { /bin/rm -f "$lock/pid" "$lock/pid.novo"; /bin/rmdir "$lock" 2>/dev/null || :; }
 sinal() { parar=1; [ -z "$filho" ] || kill -TERM "$filho" 2>/dev/null || :; }
 trap limpar EXIT
 trap sinal HUP INT TERM
-[ ! -d "$HOME/Library/Application Support/TCF Raio/instalacao.lock.d" ] || exit 0
+[ ! -d "$instalando" ] || recuperar_instalacao || exit 0
+# Primeira partida depois de instalar sobre um vinculo.json (marca do instalador): --atualizado no lugar de
+# --segundo-plano, como o Linux e o Windows — a janela aparece uma vez. As partidas seguintes voltam ao silêncio.
+modo=
+if [ "${1:-}" = --segundo-plano ] && [ -f "$state/partida-atualizada" ] && [ ! -L "$state/partida-atualizada" ]; then
+  /bin/rm -f "$state/partida-atualizada"
+  modo=--atualizado
+fi
 while :; do
   [ "$parar" = 0 ] || exit 0
-  "$lib/node" "$lib/desktop.mjs" "$@" &
+  if [ -n "$modo" ]; then
+    "$lib/node" "$lib/desktop.mjs" "$modo" &
+    modo=
+  else
+    "$lib/node" "$lib/desktop.mjs" "$@" &
+  fi
   filho=$!
   wait "$filho"; codigo=$?
   if [ "$parar" = 1 ]; then wait "$filho" 2>/dev/null || :; exit 0; fi

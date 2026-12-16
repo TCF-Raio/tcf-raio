@@ -27,7 +27,7 @@ jobs:
           - runner: macos-15-intel
             arch: x64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         # Sem -e: um comando de prova que falha não esconde as provas seguintes (os passos de build usam set -e).
@@ -246,15 +246,44 @@ jobs:
           bash ci-mac/provas.sh foto 08d-navegador
           bash ci-mac/provas.sh estado 08d-navegador
 
-      - name: f2) Desinstalar (comando das instruções) e ver o que sobra
+      - name: Cenário c) convite vencido (pairState expired) + reinstalar → janela tem de aparecer
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 4
+        run: bash ci-mac/cenarios.sh c || echo 'FALHA c) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
+      - name: Cenário a) kill -9 no instalador durante o download do vidro → instalar de novo termina, abre a janela, mantém estado/
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 6
+        run: bash ci-mac/cenarios.sh a || echo 'FALHA a) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
+      - name: Cenário b) trava de execução com PID de outro processo vivo → o agente tem de ligar
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        run: bash ci-mac/cenarios.sh b || echo 'FALHA b) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
+      - name: Cenário d) desinstalar com a janela aberta e um processo durável rodando
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 4
+        run: bash ci-mac/cenarios.sh d || echo 'FALHA d) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
+      - name: Cenário e) instalar duas vezes seguidas e desinstalar duas vezes
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 6
+        run: bash ci-mac/cenarios.sh e || echo 'FALHA e) o roteiro do cenário terminou com erro' | tee -a "$PROVAS/cenarios.txt"
+
+      - name: Estado final (depois dos cenários)
         if: always()
         continue-on-error: true
         run: |
-          /bin/sh "$HOME/Library/Application Support/TCF Raio/programa/desinstalar.sh" 2>&1 | tee "$PROVAS/desinstalar.log"
-          echo "código: ${PIPESTATUS[0]}" | tee -a "$PROVAS/desinstalar.log"
-          sleep 5; bash ci-mac/provas.sh foto 09-apos-desinstalar
-          bash ci-mac/provas.sh processos 09-apos-desinstalar
-          bash ci-mac/provas.sh estado 09-apos-desinstalar
+          bash ci-mac/provas.sh foto 11-final
+          bash ci-mac/provas.sh processos 11-final
+          bash ci-mac/provas.sh estado 11-final
+          cat "$PROVAS/cenarios.txt" 2>/dev/null
 
       - name: g) Pacote e sha256 nas provas
         if: always()
@@ -273,7 +302,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Veredito (a execução fica vermelha se uma instalação falhou; as provas já foram guardadas)
+      - name: Veredito (vermelha se uma instalação ou um cenário de falha provocada falhou; as provas já foram guardadas)
         if: always()
         env:
           INSTALAR1: ${{ steps.instalar.outcome }}
@@ -282,3 +311,7 @@ jobs:
           [ ! -e "$PROVAS/instalar-2.falhou" ] || { echo '2ª instalação falhou'; exit 1; }
           [ "$INSTALAR1" = success ] || exit 1
           echo 'instalações ok'
+          cat "$PROVAS/cenarios.txt" 2>/dev/null || { echo 'cenários não rodaram'; exit 1; }
+          [ "$(grep -c '^OK' "$PROVAS/cenarios.txt")" = 5 ] || { echo 'faltou cenário com OK'; exit 1; }
+          ! grep -q '^FALHA' "$PROVAS/cenarios.txt" || exit 1
+          echo 'cenários ok'

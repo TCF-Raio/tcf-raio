@@ -3,7 +3,7 @@
 #   curl -fsSL https://tcfraio.com.br/instalar-mac.sh | bash
 # Baixa do mesmo site o pacote da arquitetura do Mac, confere o sha256 e roda o instalar.sh do pacote.
 # Não mexe em Gatekeeper, SIP, TCC nem quarentena: o curl não marca o arquivo como baixado pelo navegador.
-# Opção: --nao-iniciar (instala sem abrir o TCF Raio agora).
+# Opção: --nao-iniciar (instala sem ligar o TCF Raio agora; ele liga no próximo login).
 # TCF_RAIO_ORIGEM troca o site só para testes (https, ou http em 127.0.0.1/localhost).
 # Compatível com o bash 3.2 do macOS. Tudo fica dentro de main, chamada na última linha:
 # um download cortado não executa nada pela metade.
@@ -90,21 +90,26 @@ main() {
   done < <(tar -tzf "$pacote")
   tar -xzf "$pacote" -C "$TCF_RAIO_TMP"
   [ -f "$TCF_RAIO_TMP/TCF Raio/instalar.sh" ] || falha "o pacote baixado veio incompleto. Nada foi instalado."
-  /bin/sh "$TCF_RAIO_TMP/TCF Raio/instalar.sh" </dev/null
-
+  # Quem abre a janela é o próprio agente que o instalador liga (LaunchAgent), como no Linux: sem vínculo, a de
+  # «Ligar este computador»; numa atualização (vinculo.json existe), a partida --atualizado mostra a janela uma vez.
+  # Não se abre o app daqui: a 2ª instância abria o site no navegador antes da janela (Mac do GitHub, 16/12) e,
+  # numa atualização, podia ganhar a corrida do launchd e deixar o agente fora dele até o próximo login.
+  local vinculo="$HOME/Library/Application Support/TCF Raio/estado/vinculo.json" atualizacao=0
+  if [ -s "$vinculo" ] && ! grep -q '"verification"' "$vinculo" 2>/dev/null; then atualizacao=1; fi
   if [ "$iniciar" = 1 ]; then
-    # Sem vínculo, o próprio agente (LaunchAgent) abre a janela «Ligar este computador», como no Linux. Abrir o
-    # app nesse momento fazia a 2ª instância abrir o site («Entrar ou criar conta») no navegador antes da janela
-    # (Mac do GitHub, 16/12). Com vínculo (atualização) o agente religa em silêncio: aí abrir o app mostra a janela.
-    local vinculo="$HOME/Library/Application Support/TCF Raio/estado/vinculo.json"
-    if [ -s "$vinculo" ] && ! grep -q '"verification"' "$vinculo" 2>/dev/null; then
-      open "$HOME/Applications/TCF Raio.app" >/dev/null 2>&1 ||
-        printf 'Abra «TCF Raio» na pasta Aplicativos da sua pasta pessoal.\n'
-    fi
+    /bin/sh "$TCF_RAIO_TMP/TCF Raio/instalar.sh" </dev/null
+  else
+    TCF_RAIO_NAO_INICIAR=1 /bin/sh "$TCF_RAIO_TMP/TCF Raio/instalar.sh" </dev/null
   fi
 
   printf '\nPronto: o TCF Raio está instalado no seu usuário.\n'
-  printf '1. Na janela do TCF Raio, clique em «Ligar este computador». Se ela não aparecer, abra «TCF Raio» em Aplicativos (na sua pasta pessoal).\n'
+  if [ "$iniciar" = 0 ]; then
+    printf '1. O TCF Raio liga sozinho no próximo login. Para abrir agora, abra «TCF Raio» em Aplicativos (na sua pasta pessoal).\n'
+  elif [ "$atualizacao" = 1 ]; then
+    printf '1. Atualizado. Este Mac continua ligado à sua conta; a janela do TCF Raio abre uma vez para você conferir.\n'
+  else
+    printf '1. Na janela do TCF Raio, clique em «Ligar este computador». Se ela não aparecer, abra «TCF Raio» em Aplicativos (na sua pasta pessoal).\n'
+  fi
   printf '2. Conecte no ChatGPT: %s/#conectar\n' "$origem"
   printf '3. Se o Mac pedir acesso a Documentos, Mesa ou Downloads, clique em «Permitir» só se quiser que o TCF Raio use essas pastas.\n'
 }
