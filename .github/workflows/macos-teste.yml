@@ -68,12 +68,14 @@ jobs:
 
       - name: Chrome já aberto uma vez (como num Mac em uso; tira a verificação de 1ª abertura do Gatekeeper do caminho)
         continue-on-error: true
+        timeout-minutes: 3
         run: |
           ls -d "/Applications/Google Chrome.app" || exit 0
           open -a "Google Chrome" --args --no-first-run --no-default-browser-check
           for i in $(seq 1 30); do "$JANELAS" | grep -q $'\tGoogle Chrome\t' && break; sleep 2; done
           "$JANELAS" | grep 'Google Chrome' || echo 'Chrome sem janela'
-          sleep 5; osascript -e 'quit app "Google Chrome"'; sleep 3
+          # osascript pediria permissão de Automação e ficaria esperando: fecha pelo sinal.
+          sleep 5; pkill -x "Google Chrome" || true; sleep 3
 
       - name: Foto antes de instalar
         if: always()
@@ -208,6 +210,7 @@ jobs:
       - name: f1b) Clicar em «Ligar este computador» (clique de mouse real) e ver o que abre
         if: always()
         continue-on-error: true
+        timeout-minutes: 4
         run: |
           open "$HOME/Applications/TCF Raio.app"; sleep 6
           linha=$("$JANELAS" | awk -F'\t' '$3=="\"TCF Raio\""' | head -1)
