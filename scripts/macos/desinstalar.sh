@@ -96,11 +96,12 @@ tcf_parar() {
 # A janela do TCF Raio (página local de Configurações e o vidro) não é filha do agente que o launchd para:
 # sem isto, depois de remover, a janela continuava na tela rodando de arquivos já apagados (Mac do GitHub, 16/12).
 # Só processos com o caminho exato desta instalação: o node do programa com --permissoes e o Electron da pasta vidro.
-tcf_fechar_janelas() {
+# Fora de $( ): o bash 3.2 do Mac (que é o /bin/sh de lá) lê o «)» de um case dentro de $( ) como fim da
+# substituição e recusa o arquivo inteiro (rodada 3 no Mac do GitHub, 16/12).
+tcf_janelas_desta_instalacao() {
   tcf_j_vidro="$base/vidro/electron/Electron.app/Contents/MacOS/Electron"
   tcf_j_pagina="$lib/node $lib/desktop.mjs --permissoes"
-  tcf_j_lista=$("$ps_cmd" -axo pid=,args= 2>/dev/null) || return 0
-  tcf_j_pids=$(printf '%s\n' "$tcf_j_lista" | while IFS= read -r tcf_j_linha; do
+  "$ps_cmd" -axo pid=,args= 2>/dev/null | while IFS= read -r tcf_j_linha; do
     tcf_j_linha=${tcf_j_linha#"${tcf_j_linha%%[! ]*}"}
     tcf_j_pid=${tcf_j_linha%% *}
     tcf_j_cmd=${tcf_j_linha#* }
@@ -109,7 +110,12 @@ tcf_fechar_janelas() {
     case "$tcf_j_cmd" in
       "$tcf_j_vidro"|"$tcf_j_vidro "*|"$tcf_j_pagina"|"$tcf_j_pagina "*) printf '%s ' "$tcf_j_pid" ;;
     esac
-  done)
+  done
+  return 0
+}
+
+tcf_fechar_janelas() {
+  tcf_j_pids=$(tcf_janelas_desta_instalacao)
   [ -n "$tcf_j_pids" ] || return 0
   for tcf_j_pid in $tcf_j_pids; do kill -TERM "$tcf_j_pid" 2>/dev/null || :; done
   # Espera saírem (até 5 s): o Electron grava o perfil ao fechar e recriava vidro/perfil depois do rm.
