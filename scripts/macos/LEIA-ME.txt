@@ -49,6 +49,19 @@ incluídos quando compilados. A variante ~semnavegador serve só ao laboratório
 Native Messaging é registrado apenas nas pastas de navegadores já existentes.
 O invólucro usa o Node do pacote e mantém stdout exclusivo do protocolo.
 
+Ao terminar, ligue o computador à conta e confirme o código na janela.
+A configuração automática e o controle de páginas usam o Chrome com a extensão.
+Para conectar manualmente pelo Safari, abra Conectar ao ChatGPT e copie o endereço.
+Se o Mac recusar acesso, confira apenas a pasta necessária em Privacidade e
+Segurança > Arquivos e Pastas. O processo pode aparecer como «node».
+
+Com a permissão Terminal, o ChatGPT pode consultar «tcf-mac status» antes de
+controlar o WhatsApp. O diagnóstico não abre o app nem envia mensagens.
+Acessibilidade e Automação dependem de autorização no próprio Mac.
+Para .xlsx simples, peça para usar «tcf-planilha» e salvar uma cópia nova.
+O utilitário não precisa de Python nem de Xcode. Não altera células de fórmula.
+Abra a cópia no Excel para recalcular fórmulas antes de usar os resultados.
+
 Para remover: /bin/sh "/caminho/TCF Raio/desinstalar.sh".
 Por padrão tenta --desvincular antes da remoção e conserva o estado local.
 --manter-vinculo não chama --desvincular; --apagar-dados remove o estado.

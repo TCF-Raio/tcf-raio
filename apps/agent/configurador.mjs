@@ -1268,7 +1268,13 @@ async function executarConfiguracao({ abrirNosPessoais = false, conexaoAnterior,
       conferindoAposCriar = aposCriar;
       limiteProcura = Date.now() + (aposCriar ? saldoConferir : saldoProcura);
       try {
-        for (let tentativa = 0; tentativa < 3; tentativa++) {
+        // Mantém as três leituras originais. Só a propagação após Criar confirmado
+        // pode ganhar outra leitura por vez, sem recompor o saldo de 240 segundos.
+        const atePropagar = Date.now() + 60_000;
+        const intervalos = [1500, 1500, 3000, 6000, 12_000, 12_000, 12_000, 12_000];
+        let maxLeituras = 3;
+        for (let tentativa = 0; tentativa < maxLeituras; tentativa++) {
+          const inicioRodada = Date.now();
           const { lista: proprios, redirecionada } = primeiraLeitura ?? await listaPessoal(alvo);
           primeiraLeitura = null;
           // Mesmo sem autoria comprovada, uma lista vazia na repetição não desfaz esta leitura.
@@ -1282,11 +1288,12 @@ async function executarConfiguracao({ abrirNosPessoais = false, conexaoAnterior,
           const consulta = aspas(alvo);
           const semCorrespondencia = r => r.saida.split("\n").some((linha, i, linhas) =>
             linha === "✓ find " + consulta && linhas[i + 1] === "No matches for " + consulta);
-          let ausenciaConfirmada = true;
+          let ausenciaConfirmada = true, apareceuNosInstalados = false;
           let leuInstalados = leuLista(instalados);
           if (leuInstalados) {
             const segunda = await rodar(passo, `wait 1500\nget url\nfind ${aspas(alvo)}`);
             const ids = r => new Set([...r.saida.matchAll(/^\s*main\b.*\[url=\/(?:settings\/plugins-settings|plugins)\/(plugins?_[A-Za-z0-9_-]+)\]/gm)].map(m => m[1]));
+            apareceuNosInstalados = leuLista(segunda) && semCorrespondencia(instalados) && Boolean(linkDoPlugin(segunda.saida, alvo));
             leuInstalados = leuLista(segunda) && mesmosIds(ids(instalados), ids(segunda));
             if (redirecionada && proprios?.semSecao)
               ausenciaConfirmada = semCorrespondencia(instalados) && semCorrespondencia(segunda);
@@ -1352,6 +1359,42 @@ async function executarConfiguracao({ abrirNosPessoais = false, conexaoAnterior,
           if (antigo) {
             if (ilegivel || outro) pendenciaExcluir();
             return { antigo };
+          }
+          // Continuar pode preceder as duas listas ou a atualização de uma delas.
+          // Um nome só nos instalados ou um ID surgido entre leituras permite
+          // reler, nunca selecionar. A autoria e a URL são conferidas do início.
+          const semCandidato = proprios?.completa && !proprios.candidatos.length;
+          const faltaAutoria = semCandidato && instalado && !proprios.ids.has(instalado);
+          const surgiuNaLeitura = (semCandidato && apareceuNosInstalados) ||
+            (proprios?.legivel && !proprios.estavel && proprios.exatos.size === 1 && leuInstalados);
+          if (aposCriar && criacaoConfirmada && (faltaAutoria || surgiuNaLeitura ||
+              (semCandidato && !ilegivel && !outro && !instalado))) {
+            // Se a rodada atravessou o minuto, ainda cabe uma última leitura.
+            // Reserve os 1,5 s de estabilidade de cada lista antes de aguardar.
+            const esperaListas = 3000;
+            const intervalo = tentativa < 2 ? intervalos[tentativa] :
+              Math.min(intervalos[tentativa] ?? 0, Math.max(0, atePropagar - Date.now()));
+            if (tentativa < intervalos.length && (tentativa < 2 || inicioRodada < atePropagar) &&
+                limiteProcura - Date.now() > intervalo + esperaListas) {
+              await andamento("O plugin ainda não apareceu na lista pessoal. Vou conferir de novo.");
+              await conferirParada();
+              let falta = intervalo;
+              for (; falta > 0; falta -= 1500) {
+                if (limiteProcura - Date.now() <= falta + esperaListas) break;
+                await pausa(Math.min(1500, falta));
+                await conferirParada();
+              }
+              if (falta <= 0 && limiteProcura - Date.now() > esperaListas) {
+                maxLeituras = Math.max(maxLeituras, tentativa + 2);
+                continue;
+              }
+            }
+            mensagemLeitura = "O plugin ainda não apareceu na lista pessoal. Aguarde e clique em Tentar de novo.";
+            throw leituraPendente;
+          }
+          if (aposCriar && criacaoConfirmada && outro && !ilegivel) {
+            mensagemLeitura = "Encontrei outro plugin com esse nome. Confira o endereço e clique em Tentar de novo.";
+            throw leituraPendente;
           }
           if (!ilegivel) { homonimo = outro; return null; }
           if (redirecionada) break;
@@ -2823,6 +2866,10 @@ export async function conectarNavegador({
           let destino;
           try { destino = await abrirLoja(); } catch { destino = false; }
           if (destino === false) return { estado: ESTADOS.FALHOU, modo: MODO_LOJA, motivo: "loja_indisponivel", acao: "reabrir_loja", mensagem: "A loja não abriu. Clique em Abrir a loja novamente." };
+          if (plataforma === "mac" && destino?.chrome === false) {
+            return { estado: SEM_NAVEGADOR, modo: MODO_LOJA, motivo: "chrome_ausente", acao: "manual",
+              mensagem: "Não encontrei o Google Chrome. Para usar o Safari, clique em Configurar sem Chrome nesta janela. Para usar a extensão, instale e abra o Chrome e tente de novo." };
+          }
           const foiChrome = destino?.chrome !== false;
           if (!foiChrome) pronto.mensagem = "Navegador conectado. A configuração do ChatGPT vai começar.";
           await aviso?.({ estado: "em_andamento", fase: "instalar", mensagem: foiChrome ? MENSAGEM_INSTALAR_EXTENSAO : plataforma === "linux" ? MENSAGEM_INSTALAR_SEM_CHROME_LINUX : MENSAGEM_INSTALAR_SEM_CHROME });
@@ -2951,7 +2998,8 @@ export function vigiarConectarNavegador({
   clearIntervalImpl = clearInterval,
   sistema: camada = sistema,
   // Modo loja: a página da extensão abre no Chrome da pessoa (endereço fixo do programa, nunca da tela).
-  abrirLoja = () => (camada.abrirNoChrome ?? camada.abrirEndereco)(extensionUrl()),
+  abrirLoja = () => camada.nome === "mac" ? camada.abrirNoChrome(extensionUrl(), { exigirChrome: true })
+    : (camada.abrirNoChrome ?? camada.abrirEndereco)(extensionUrl()),
   // O id sai do endereço da loja que o programa abre; a camada do sistema não conhece o endereço.
   extensaoInstalada = () => camada.extensaoChromeInstalada?.({ id: (() => { try { return new URL(extensionUrl()).pathname.match(/\/([a-p]{32})(?:\/|$)/)?.[1] ?? null; } catch { return null; } })() }),
   lojaMs,
@@ -3008,6 +3056,7 @@ export function vigiarConectarNavegador({
         if (rules.ilegivel || !rules.navegador) final = { estado: ESTADOS.FALHOU, mensagem: rules.ilegivel ? "Não consegui ler as permissões deste computador." : "Abra Navegador nas configurações do TCF e confira a permissão." };
         else
           final = await conectarNavegador({
+            plataforma: camada.nome,
             executar: async (comandos, { timeoutMs } = {}) => {
               if (closed) throw new ToolError("O TCF Raio está encerrando.");
               const r = await bridge.call(comandos, {

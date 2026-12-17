@@ -379,10 +379,22 @@ export function abrirEndereco(url, { spawnImpl = spawn } = {}) {
   if (!["http:", "https:"].includes(endereco.protocol)) throw Error("Só endereços HTTP e HTTPS são abertos.");
   abrirUrl(endereco, [], spawnImpl);
 }
-export function abrirNoChrome(url, { spawnImpl = spawn, existe = existsSync, env = process.env } = {}) {
+export function abrirNoChrome(url, { spawnImpl = spawn, existe = existsSync, env = process.env, exigirChrome = false } = {}) {
   const endereco = new URL(url);
   if (endereco.protocol !== "https:") throw Error("Só endereços HTTPS são abertos no Chrome.");
   const chrome = binarios(["Google Chrome"], env).some(existe);
+  // O vínculo da conta funciona no navegador padrão. A loja da extensão não
+  // funciona no Safari, então só a loja exige uma abertura confirmada do Chrome.
+  if (exigirChrome) {
+    if (!chrome) return { chrome: false };
+    const loja = abrirUrl(endereco, ["-a", "Google Chrome"], spawnImpl);
+    return new Promise(resolve => {
+      const prazo = setTimeout(() => resolve(false), 10_000);
+      const terminar = ok => { clearTimeout(prazo); resolve(ok ? { chrome: true } : false); };
+      loja.once("error", () => terminar(false));
+      loja.once("exit", codigo => terminar(codigo === 0));
+    });
+  }
   const filho = abrirUrl(endereco, chrome ? ["-a", "Google Chrome"] : [], spawnImpl);
   if (chrome) filho.once("exit", codigo => { if (codigo !== 0) abrirUrl(endereco, [], spawnImpl); });
   return { chrome };

@@ -150,6 +150,14 @@ jobs:
           echo "código de saída do instalador: $codigo; duração $(( $(date +%s) - inicio )) s" | tee -a "$PROVAS/instalar-1.log"
           exit "$codigo"
 
+      - name: Conferir XLSX e diagnóstico no Mac instalado
+        run: |
+          set -euo pipefail
+          lib="$HOME/Library/Application Support/TCF Raio/programa"
+          "$lib/node" --test ci-mac/planilha-cli.test.mjs
+          /bin/sh "$lib/tcf-mac" status | tee "$PROVAS/diagnostico.json"
+          CLI="$lib/planilha-cli.mjs" "$lib/node" --test ci-mac/planilha-cli.test.mjs
+
       - name: d) Provas logo após instalar
         if: always()
         continue-on-error: true

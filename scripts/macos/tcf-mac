@@ -1,0 +1,29 @@
+#!/bin/sh
+# Diagnóstico a pedido, sem abrir o WhatsApp, enviar Apple Events ou pedir acesso.
+if [ "$#" -ne 1 ] || [ "$1" != status ]; then echo 'Use tcf-mac status' >&2; exit 2; fi
+exec /usr/bin/osascript -l JavaScript <<'JXA'
+ObjC.import("AppKit");
+var app = null, acessibilidade = null;
+try {
+  var local = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier("net.whatsapp.WhatsApp");
+  app = Boolean(local && !local.isNil() && local.path.js);
+} catch (_) {}
+if (!app) try {
+  var fm = $.NSFileManager.defaultManager;
+  app = Boolean(fm.fileExistsAtPath("/Applications/WhatsApp.app") ||
+    fm.fileExistsAtPath($.NSHomeDirectory().js + "/Applications/WhatsApp.app"));
+} catch (_) {}
+try {
+  ObjC.import("ApplicationServices");
+  acessibilidade = Boolean($.AXIsProcessTrusted());
+} catch (_) {}
+JSON.stringify({
+  whatsappLocalizado: app,
+  acessibilidadeNesteProcesso: acessibilidade,
+  orientacao: app === null ? "Não consegui confirmar a instalação. Confira a pasta Aplicativos antes de escolher entre Desktop e Web." :
+    !app ? "WhatsApp Desktop não localizado pelo identificador. Confira Aplicativos ou use o WhatsApp Web no Chrome conectado." :
+    acessibilidade === false ? "Para controlar a interface, confira Privacidade e Segurança → Acessibilidade para o processo indicado pelo Mac. Como alternativa, use WhatsApp Web no Chrome conectado." :
+    "Confira a janela e a conta antes de agir. O Mac pode pedir Automação. A detecção do app não confirma login nem envio.",
+  aviso: "null significa que a verificação foi inconclusiva. Nenhuma mensagem enviada."
+});
+JXA

@@ -602,7 +602,7 @@ export async function servePermissions({
           const html = ABERTURA_WINDOWS + painel.replace("</html>", () => "<script>" + scriptWindows + "</script></html>");
           return telaDaJanela(res, html, headersWindows);
         }
-        return telaDaJanela(res, (vidro ? ABERTURA_VIDRO : ABERTURA_EXTERNA) + painelComSessao(PAINEL, session), HEADERS);
+        return telaDaJanela(res, (vidro ? ABERTURA_VIDRO : ABERTURA_EXTERNA) + painelComSessao(mac ? PAINEL_MAC : PAINEL, session), HEADERS);
       }
       if (req.method === "POST" && url.pathname === "/api/retomar") {
         if (req.headers.origin !== origin || !confere(req.headers["x-tcf-sessao"], session)) return json(res, 403, {});
@@ -1000,6 +1000,7 @@ const PAGE = `<!--sessao-->
         <p class="passo-num">Antes de começar</p>
         <h2>O que o ChatGPT pode usar neste computador?</h2>
         <p class="subtitulo">Você decide agora e muda quando quiser, em <strong>Arquivos</strong>, no menu ao lado.</p>
+        @MAC_ACESSO@
         <div class="acesso-ops" role="radiogroup" aria-label="O que o ChatGPT pode usar">
           <button type="button" class="acesso-op" role="radio" data-acesso-op="pastas" aria-checked="true"><span class="acesso-selo">Recomendado</span><strong>Só as pastas que eu marcar</strong><small>Ele vê e mexe só nelas. O resto do computador fica fora.</small></button>
           <button type="button" class="acesso-op" role="radio" data-acesso-op="tudo" aria-checked="false"><strong>O computador inteiro</strong><small>Tudo o que o seu usuário alcança. Para programar e automatizar.</small></button>
@@ -1018,6 +1019,7 @@ const PAGE = `<!--sessao-->
         <p class="passo-num">Passo 1 de 3</p>
         <h2>Conectar o navegador</h2>
         <p class="subtitulo"><strong>Vamos procurar o TCF Raio no seu Chrome.</strong> Se precisar instalar, abriremos a loja.</p>
+        @MAC_CHROME@
         <div class="guia" data-guia-filme data-cena="0" data-so="@SO@">
           <div class="guia-foto" aria-hidden="true"><img loading="lazy" class="gf-loja" src="/guia-loja.webp" alt="" width="590" height="200"><img loading="lazy" class="gf-adicionar" src="/guia-adicionar@SO_FOTO@.webp" alt="" width="590" height="200"><img loading="lazy" class="gf-adicionada" src="/guia-adicionada.webp" alt="" width="590" height="200"><img loading="lazy" class="gf-permitir" src="/guia-permitir.webp" alt="" width="322" height="448"><span class="guia-anel"></span><span class="guia-mao"></span></div>
           <div class="guia-lado">
@@ -1035,7 +1037,7 @@ const PAGE = `<!--sessao-->
         </div>
         <p class="nota" data-pp-status role="status" hidden></p>
         <div class="passos-barra"><button type="button" class="principal" data-pp-abrir>Conectar meu Chrome</button><button type="button" data-pp-cancelar hidden>Cancelar</button><button type="button" data-pp-tentar hidden>Baixar de novo o navegador do TCF Raio</button><button type="button" class="principal" data-pp-continuar disabled hidden>Continuar agora</button></div>
-        <p class="guia-outro"><button type="button" class="link" data-pp-proprio>Prefiro um navegador separado do meu</button></p>
+        <p class="guia-outro"><button type="button" class="link" data-pp-proprio>Prefiro um navegador separado do meu</button>@MAC_CHROMIUM@</p>
       </div>
       <div class="passo" data-pp hidden>
         <p class="voltar"><button type="button" class="link" data-pp-voltar>&#8249; Voltar</button></p>
@@ -1048,6 +1050,7 @@ const PAGE = `<!--sessao-->
           <p class="guia-msg" data-guia-msg></p>
         </div>
         <p class="nota" data-pp-chatgpt-status role="status" hidden></p>
+        @MAC_FALHA@
         <div class="passos-barra" data-escolher-conexao hidden><button type="button" class="principal" data-conexao-usar>Usar este computador</button><button type="button" data-conexao-manter>Manter a conexão antiga</button></div>
         <ul class="guia-feitas" data-guia-feitas aria-label="Etapas feitas"></ul>
         <div class="passos-barra"><button type="button" data-manual-destaque hidden>Fazer manualmente</button><button type="button" data-guia-parar disabled>Parar</button><button type="button" class="principal" data-pp-chatgpt hidden>Continuar</button><button type="button" data-guia-abrir-navegador hidden>Abrir o navegador do TCF Raio</button></div>
@@ -1057,6 +1060,7 @@ const PAGE = `<!--sessao-->
         <p class="voltar"><button type="button" class="link" data-manual-voltar>&#8249; Voltar ao robô</button></p>
         <p class="passo-num">Passo 2 de 3</p>
         <h2>Configurar o ChatGPT você mesmo</h2>
+        @MAC_MANUAL@
         <ol class="manual-passos">
           <li>No ChatGPT, abra <strong>Plugins</strong>, clique em <strong>Adicionar</strong> e escolha <strong>Adicionar servidor MCP personalizado</strong>. <a class="botao" href="@CHATGPT_CONNECTORS_URL@" target="_blank" rel="noopener noreferrer">Abrir os Plugins do ChatGPT</a></li>
           <li>Nome: <strong>TCF Raio</strong>. Em <strong>URL do servidor</strong>, cole este endereço:
@@ -1097,6 +1101,7 @@ const PAGE = `<!--sessao-->
       <div class="passo" data-passo>
         <p class="passo-num">Passo 1 de 5</p>
         <h2>Antes de começar</h2>
+        @MAC_CONECTAR@
         <p>O TCF Raio já está instalado neste computador. Agora abra a sua conta do <strong>ChatGPT</strong> no navegador.</p>
         <p class="nota">Funciona no ChatGPT grátis e no pago. Dúvidas sobre plugins no ChatGPT: veja o <a href="@OPENAI_GUIDE_URL@" target="_blank" rel="noopener noreferrer">guia oficial da OpenAI</a>.</p>
       </div>
@@ -1129,6 +1134,7 @@ const PAGE = `<!--sessao-->
 
     <section data-painel="arquivos" hidden>
       <h1>Arquivos</h1>
+      @MAC_ARQUIVOS@
       <div class="linha"><label for="arquivos-escolha"><strong>Onde ele pode mexer</strong><small>No computador inteiro ou só nas pastas que você escolher.</small></label>
         <select id="arquivos-escolha" name="arquivos"><option value="tudo">O computador inteiro</option><option value="pastas">Só as pastas que eu escolher</option></select></div>
       <div class="pastas" data-pastas hidden>
@@ -1148,6 +1154,7 @@ const PAGE = `<!--sessao-->
 
     <section data-painel="terminal" hidden>
       <h1>Terminal</h1>
+      @MAC_TERMINAL@
       <label class="linha"><span><strong>Rodar comandos no terminal</strong><small>Serve para instalar programas, rodar scripts e automatizar tarefas.</small></span><input type="checkbox" role="switch" name="terminal"></label>
       <p class="nota" data-nota-terminal hidden>O terminal fica desligado enquanto os arquivos estiverem limitados (só algumas pastas ou somente leitura), porque um comando de terminal alcança o computador inteiro.</p>
       <div class="linha fixa"><span><strong>Com o terminal ligado</strong><small>As outras opções valem contra acidente, não como isolamento: um comando pode mudar qualquer arquivo seu, inclusive estas configurações e o próprio TCF Raio. O que o ChatGPT deixar instalado ou rodando em segundo plano com o terminal ligado (programas abertos, tarefas agendadas, serviços, início automático) pode continuar valendo depois de desligar o terminal, reiniciar ou revogar. Se o terminal já esteve ligado e você precisa de garantia, revise o computador ou reinstale o sistema.</small></span></div>
@@ -1155,6 +1162,7 @@ const PAGE = `<!--sessao-->
 
     <section data-painel="navegador" hidden>
       <h1>Navegador</h1>
+      @MAC_NAVEGADOR@
       <label class="linha"><span><strong>Usar o Chrome pela extensão TCF Raio</strong><small>Abre e usa abas do grupo «TCF Raio», clica e digita. Você vê o cursor do TCF e pode parar no botão da extensão.</small></span><input type="checkbox" role="switch" name="navegador"></label>
       <p class="nota" data-nota-navegador hidden>Com o navegador ligado, um arquivo que um site mandar baixar é salvo pelo próprio Chrome na pasta de downloads dele, fora das regras de arquivos. Se não quiser isso, desligue o navegador.</p>
       <div class="linha fixa"><span><strong>Extensão TCF Raio Navegador</strong><small>Encontre o raio no menu Extensões. Fixar o ícone na barra é opcional.</small></span><a class="botao" href="@EXTENSION_URL@" target="_blank" rel="noopener noreferrer">Instalar a extensão</a></div>
@@ -1530,12 +1538,14 @@ const SCRIPT = `(async () => {
         selection.removeAllRanges();
         selection.addRange(range);
       }
-      copy.textContent = done ? "Copiado!" : "Selecionado: aperte Ctrl+C";
+      copy.textContent = done ? "Copiado!" : ($("[data-mac-manual]") ? "Selecionado: aperte ⌘C" : "Selecionado: aperte Ctrl+C");
       setTimeout(() => (copy.textContent = rotulo), 2500);
     });
   }
   copiarEndereco($("[data-copiar]"), $("[data-mcp-url]"), "Copiar endereço");
   copiarEndereco($("[data-manual-copiar]"), $("[data-manual-url]"), "Copiar");
+  for (const botao of document.querySelectorAll("[data-mac-copiar]"))
+    copiarEndereco(botao, botao.parentElement.querySelector("code"), "Copiar endereço");
 
   // Chegada: sem vínculo a janela mostra só «Vincular computador»; vinculado e ainda sem os
   // primeiros passos, abre neles. O navegador do vínculo é aberto pelo agente, nunca pela tela.
@@ -1962,6 +1972,7 @@ const SCRIPT = `(async () => {
     if (over || ppConectando) return;
     ppModo = modo;
     ppConectando = true;
+    if (manualMac) manualMac.disabled = true;
     ppAbrir.disabled = true; ppProprio.disabled = true;
     // Reconexão (vinda do passo 2): «Continuar» só volta quando esta tentativa conectar.
     ppContinuar.hidden = true; ppContinuar.disabled = true;
@@ -1988,6 +1999,7 @@ const SCRIPT = `(async () => {
       },
       fim: (res) => {
         ppConectando = false; ppPedido = null; ppCancelar.hidden = true;
+        if (manualMac) manualMac.disabled = false;
         nota(ppStatus, res.estado, res.mensagem || "");
         filmeSegue(res);
         if (res.estado === "conectado") { ppAbrir.disabled = true; ppAbrir.classList.remove("principal"); ppProprio.disabled = true; ppProprio.parentElement.hidden = true; ppContinuar.hidden = false; ppContinuar.disabled = false; ppContinuar.focus();
@@ -2057,12 +2069,12 @@ const SCRIPT = `(async () => {
     const agora = Date.now();
     if (!res || (res.estado === "em_andamento" && !res.mensagem)) {
       // Sem recibo do agente. Mantém o pedido em observação: ele ainda pode responder.
-      if (!guiaVisto && agora - guiaDesde > 60000) { nota(ppChatgptStatus, "falhou", "O TCF Raio ainda não respondeu ao pedido. Aguarde ou clique em Continuar."); ppChatgpt.textContent = "Continuar"; guiaBotoes(false, false, true); manualDestacar(true); }
+      if (!guiaVisto && agora - guiaDesde > 60000) { nota(ppChatgptStatus, "falhou", "O TCF Raio ainda não respondeu ao pedido. Aguarde ou clique em Continuar."); ppChatgpt.textContent = "Continuar"; guiaBotoes(false, false, true); manualDestacar(true, true); }
       return;
     }
     guiaVisto = true;
     if (res.estado !== guiaUltimo || res.etapa !== guiaUltimaEtapa) { guiaUltimo = res.estado; guiaUltimaEtapa = res.etapa; guiaDesde = agora; }
-    else if (!["aguardando_teste", "entrar_no_chatgpt", "aguardando_permitir"].includes(res.estado) && agora - guiaDesde > 720000) { guiaParou(); guiaCaixa.hidden = true; nota(ppChatgptStatus, "falhou", "O TCF Raio parou de responder. Clique em Continuar."); ppChatgpt.textContent = "Continuar"; guiaBotoes(false, false, true); manualDestacar(true); return; }
+    else if (!["aguardando_teste", "entrar_no_chatgpt", "aguardando_permitir"].includes(res.estado) && agora - guiaDesde > 720000) { guiaParou(); guiaCaixa.hidden = true; nota(ppChatgptStatus, "falhou", "O TCF Raio parou de responder. Clique em Continuar."); ppChatgpt.textContent = "Continuar"; guiaBotoes(false, false, true); manualDestacar(true, true); return; }
     // O menu some só enquanto o robô trabalha. Fora desses estados a faixa estreita continua acessível.
     // Só em «Primeiros passos» (onde ficam o andamento e o Parar): em outra seção o menu continua, senão o Parar sumiria
     // (revisão Astra, rodada 2).
@@ -2121,7 +2133,9 @@ const SCRIPT = `(async () => {
     nota(ppChatgptStatus, res.estado === "parado" ? "aguardando_aceite" : res.estado, res.mensagem || "");
     guiaBotoes(false, false, true);
     // O robô não conseguiu: o caminho à mão aparece com destaque, ao lado de «Tentar de novo».
-    manualDestacar(acao === "manual" || res.estado === "falhou" || res.estado === "sem_navegador");
+    const oferecerManual = acao === "manual" || res.estado === "falhou" || res.estado === "sem_navegador" ||
+      (Boolean(manualMac) && acao === "tentar" && res.estado !== "parado");
+    manualDestacar(oferecerManual, oferecerManual);
   }
   async function guiaIniciar(substituirConexao = false, manterConexao = false) {
     if (over) return;
@@ -2138,7 +2152,7 @@ const SCRIPT = `(async () => {
     catch (failure) {
       if (vez !== guiaVez) return;
       nota(ppChatgptStatus, "falhou", failure.message || "Não foi possível pedir ao TCF Raio.");
-      manualDestacar(true);
+      manualDestacar(true, true);
       return guiaBotoes(false, false, true);
     }
     if (over || vez !== guiaVez) { if (id) call("/api/configurar-chatgpt/avancar", { id, parar: true }).catch(() => {}); return; }
@@ -2207,6 +2221,7 @@ const SCRIPT = `(async () => {
   }
   // O robô para (nada é desfeito) e o passo 2 volta a oferecer «Continuar», que espera ele parar.
   function ppSoltarRobo() {
+    manualDestacar(false);
     const id = guiaId, naProva = guiaUltimo === "aguardando_teste" || guiaUltimo === "funcionando";
     guiaVez++; guiaParou(); guiaParando = false;
     guiaCaixa.hidden = true; guiaLista.replaceChildren(); guiaAbrirNavegador.hidden = true;
@@ -2255,14 +2270,19 @@ const SCRIPT = `(async () => {
   // atrapalham); «Voltar ao robô» traz o passo 2 com «Continuar». A janela confere sozinha: quando
   // o ChatGPT usar este computador (a mesma prova local do robô), avisa que deu certo.
   const manualCaixa = $("[data-pp-manual]"), manualConferir = $("[data-manual-conferir]"), manualFechar = $("[data-manual-fechar]");
-  let manualDesde = 0, manualTimer = null, manualFuncionou = false;
-  function manualDestacar(destaque) {
+  const manualMac = $("[data-mac-manual]");
+  let manualDesde = 0, manualTimer = null, manualFuncionou = false, manualOrigem = 1;
+  function manualDestacar(destaque, comEndereco = false) {
+    const avisoMac = $("[data-mac-falha]");
+    if (avisoMac) avisoMac.hidden = !comEndereco;
     $("[data-manual-destaque]").hidden = !destaque;
     $("[data-manual-discreto]").hidden = destaque;
   }
   function manualAbrir() {
     if (over) return;
-    ppSoltarRobo(); manualDestacar(false);
+    manualOrigem = ppAtual;
+    if (manualMac) $("[data-manual-voltar]").textContent = manualOrigem === 0 ? "‹ Voltar ao navegador" : "‹ Voltar ao robô";
+    ppSoltarRobo();
     ppMostrar(1); ppPassos[1].hidden = true; manualCaixa.hidden = false;
     manualDesde ||= Date.now();
     clearInterval(manualTimer);
@@ -2279,7 +2299,10 @@ const SCRIPT = `(async () => {
   }
   $("[data-manual-abrir]").addEventListener("click", manualAbrir);
   $("[data-manual-destaque]").addEventListener("click", manualAbrir);
-  $("[data-manual-voltar]").addEventListener("click", () => { if (!over) ppMostrar(1); });
+  manualMac?.addEventListener("click", () => {
+    if (!ppConectando && !locked && (!acessoAberto || acessoFeito)) manualAbrir();
+  });
+  $("[data-manual-voltar]").addEventListener("click", () => { if (!over) ppMostrar(manualOrigem); });
   manualFechar.addEventListener("click", () => {
     if (over) return;
     if (manualFuncionou) call("/api/primeiros-passos", {}).catch(() => {});
@@ -2621,7 +2644,22 @@ const RETOMAR = `(async () => {
   if (resposta.ok) location.replace((await resposta.json()).entrada);
 })().catch(() => {});`;
 
-const PAINEL = PAGE.replace(/@[A-Z_]+@/g, (mark) => LINKS[mark] ?? mark);
+// Os dois tipos de janela usam a plataforma de servePermissions, inclusive em testes.
+const copiaMac = '<div class="copia"><code>' + MCP_URL + '</code><button type="button" data-mac-copiar>Copiar endereço</button></div>';
+const dicasMac = {
+  "@MAC_ACESSO@": '<p class="acesso-dica">O Mac também pode pedir acesso a uma pasta em nome de «node». Confira a pasta antes de permitir.</p>',
+  "@MAC_CHROME@": '<p class="nota">O robô usa o Chrome. Usa o ChatGPT no Safari? <button type="button" class="link" data-mac-manual>Configurar sem Chrome</button></p>',
+  "@MAC_CHROMIUM@": ' (requer Chromium)',
+  "@MAC_FALHA@": '<div data-mac-falha hidden><p class="nota">Para continuar à mão, copie a URL e escolha Fazer manualmente. Se o plugin já existe, confira a conexão antes de criar outro.</p>' + copiaMac + '</div>',
+  "@MAC_MANUAL@": '<p class="nota">Use a mesma conta do ChatGPT no Safari ou no Chrome. A extensão do Chrome só é necessária para controlar o navegador e para a configuração automática.</p>',
+  "@MAC_CONECTAR@": '<p class="nota">Configuração manual no Safari ou no Chrome. Copie a URL do servidor e siga os passos abaixo.</p>' + copiaMac,
+  "@MAC_ARQUIVOS@": '<p class="nota">Se o Mac bloquear uma pasta, confira Ajustes do Sistema → Privacidade e Segurança → Arquivos e Pastas. Se aparecer «node», confirme que o pedido partiu do TCF Raio. Libere só a pasta necessária e repita a ação.</p>',
+  "@MAC_TERMINAL@": '<p class="nota">Para controlar um app como o WhatsApp Desktop, o Mac pode pedir Acessibilidade ou Automação em Ajustes do Sistema → Privacidade e Segurança. Autorize apenas o aplicativo identificado no pedido, se quiser esse controle. A extensão do Chrome atende ao WhatsApp Web.</p>',
+  "@MAC_NAVEGADOR@": '<p class="nota">O Safari pode abrir o ChatGPT, mas não usa esta extensão. Para controlar páginas, mantenha o Chrome aberto com a extensão ligada. Ao terminar a configuração, feche esta janela para liberar o navegador.</p>',
+};
+const montarPainel = dicas => PAGE.replace(/@[A-Z_]+@/g, mark => mark.startsWith("@MAC_") ? dicas[mark] ?? "" : LINKS[mark] ?? mark);
+const PAINEL = montarPainel({});
+const PAINEL_MAC = montarPainel(dicasMac);
 
 // Cada socket no Windows exige a sua própria prova de usuário. Entregar o CSS e o JS
 // estáticos com o HTML evita uma primeira tela parcial se uma dessas provas atrasar.

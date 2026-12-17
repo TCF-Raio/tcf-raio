@@ -7,6 +7,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import { LIMITS } from "../../packages/protocol/files.mjs";
 import { cdTargets, checkCommand } from "./command-guard.mjs";
+import { prepararBashMac, orientarMac } from "./sistema/terminal-mac.mjs";
 import { sistema } from "./sistema/index.mjs";
 
 const KILL_GRACE_MS = 1500;
@@ -235,7 +236,7 @@ export async function runCommand({
   const started = Date.now();
   const out = collector(LIMITS.stdoutBytes),
     err = collector(LIMITS.stderrBytes);
-  const { programa, argumentos } = camada.shell(comando, env);
+  const { programa, argumentos } = camada.shell(camada.nome === "mac" ? prepararBashMac(comando) : comando, env);
   const child = spawnImpl(programa, argumentos, {
     cwd,
     env: { ...env, HOME: home, PAGER: "cat", GIT_PAGER: "cat", SYSTEMD_PAGER: "" },
@@ -311,6 +312,7 @@ export async function runCommand({
   const build = (scale) => {
     const o = out.result(Math.max(256, Math.floor(LIMITS.stdoutBytes * scale)));
     const e = err.result(Math.max(256, Math.floor(LIMITS.stderrBytes * scale)));
+    const orientacao = camada.nome === "mac" && exit.code !== 0 ? orientarMac(e.text) : "";
     return {
       comando: comando.length > 500 ? comando.slice(0, 499) + "…" : comando,
       pasta: cwd,
@@ -336,6 +338,7 @@ export async function runCommand({
               : "Tempo limite de " + seconds + " s atingido: o comando e os subprocessos do mesmo grupo foram encerrados. " +
               "Processos que se separaram do grupo (setsid, daemons, serviços iniciados pelo systemd) podem continuar rodando; confira com ps.",
           }
+        : orientacao ? { aviso: orientacao }
         : o.truncated || e.truncated
           ? { aviso: "Saída grande: foram mantidos o começo e o fim." }
           : {}),

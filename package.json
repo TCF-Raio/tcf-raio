@@ -10,6 +10,8 @@
     "esbuild": "0.28.2"
   },
   "dependencies": {
+    "@xmldom/xmldom": "0.9.12",
+    "fflate": "0.8.3",
     "jose": "6.2.18",
     "typescript": "6.0.3",
     "ws": "8.21.0"

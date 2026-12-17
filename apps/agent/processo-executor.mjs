@@ -6,6 +6,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { atomicJson, groupExists, groupMembers, PROCESS_MAX_LOG, processIdentity, processUuid, readJson, signalGroup } from "./processo-store.mjs";
+import { prepararBashMac } from "./sistema/terminal-mac.mjs";
 import { processosDoSistema } from "./sistema/processos-posix.mjs";
 
 export async function executeProcess(dir, processos = processosDoSistema()) {
@@ -56,7 +57,7 @@ IFS= read -r -t 10 _ <&3 || { kill -KILL "$sentinela" 2>/dev/null; exit 125; }
 exec 3<&- 4>&-
 exec ${processos.bash} -lc "$1"
 `;
-  const child = spawn(processos.bash, ["-c", launcher, "tcf-processo", pedido.comando], {
+  const child = spawn(processos.bash, ["-c", launcher, "tcf-processo", process.platform === "darwin" ? prepararBashMac(pedido.comando) : pedido.comando], {
     detached: true, cwd: pedido.pasta,
     env: { ...process.env, PAGER: "cat", GIT_PAGER: "cat", SYSTEMD_PAGER: "" },
     stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],

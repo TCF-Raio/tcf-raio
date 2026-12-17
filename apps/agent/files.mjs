@@ -19,6 +19,7 @@ import { createPermissions, permissionsPageOpen } from "./permissoes.mjs";
 import { PROCESS_NOT_AVAILABLE, ToolError, createTools, createTopologyLock, describeError } from "./tools.mjs";
 import { sistema } from "./sistema/index.mjs";
 import { createProcesses } from "./processos.mjs";
+import { orientarMac } from "./sistema/terminal-mac.mjs";
 import { processosDaCamada } from "./sistema/processos-posix.mjs";
 import { revogarRetomadas, varrerRetomadas } from "./projetos.mjs";
 
@@ -558,6 +559,8 @@ export async function createFileAgent({
           (result) => ({ ok: true, result }),
           (error) => {
             const known = error instanceof ToolError || error?.blocked;
+            const motivo = known ? error.message : "Falha ao executar " + tool + ": " + describeError(error);
+            const dica = camada.nome === "mac" && !error?.blocked && tool !== "navegador" ? orientarMac(motivo) : "";
             return {
               ok: false,
               uncertain: error?.uncertain === true,
@@ -565,7 +568,7 @@ export async function createFileAgent({
               // Sob restrição, a recusa não manda ligar o terminal (isso não liberaria esta conexão).
               error: truncate(restrita && error?.blocked && /^(Com o terminal desligado|O terminal está desligado)/.test(error.message)
                 ? RECUSA_RESTRITA
-                : known ? error.message : "Falha ao executar " + tool + ": " + describeError(error), LIMITS.errorChars),
+                : dica ? dica + " " + motivo : motivo, LIMITS.errorChars),
             };
           },
         );

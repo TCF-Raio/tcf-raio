@@ -18,7 +18,7 @@ import { exigirSistema, sistema } from "./sistema/index.mjs";
 import { lerChamadaConcluida } from "./prova-chatgpt.mjs";
 import { MCP_URL, ORIGENS_RENOMEADAS } from "../../packages/protocol/conexao.mjs";
 
-export const VERSION = "0.4.24";
+export const VERSION = "0.4.27";
 
 // Mesma prova de /login/device, com audiência própria. O prazo inclui a leitura do JSON.
 export async function conexaoChatGPTDesteComputador({ origin, device, privateKey, fetch: fetchImpl = globalThis.fetch }) {
@@ -408,7 +408,7 @@ export async function runAgent(options = {}) {
       keys,
       label: (label || camada.descricao?.().nome || "Linux").slice(0, 80),
       hardwareHash: await hardwareTag(),
-      // Para o painel mostrar o sistema certo (linux, windows).
+      // Para o painel mostrar o sistema certo (linux, windows, mac).
       sistema: ["linux", "windows", "mac"].includes(camada.nome) ? camada.nome : undefined,
       send,
     });
@@ -915,7 +915,7 @@ export async function runAgent(options = {}) {
           const socket = connect(mcp.href, {
             // A versão vai junto: o relay pode exigir uma versão mínima (MIN_AGENT_VERSION).
             // O programa anuncia que sabe aplicar a restrição «só arquivos» da porta pública do relay.
-            headers: { Authorization: "Bearer " + proof, "X-TCF-Agent-Version": VERSION, "X-TCF-Agent-Restricao": RESTRICAO_ARQUIVOS },
+            headers: { Authorization: "Bearer " + proof, "X-TCF-Agent-Version": VERSION, "X-TCF-Agent-OS": camada.nome, "X-TCF-Agent-Restricao": RESTRICAO_ARQUIVOS },
             handshakeTimeout: 10_000,
             perMessageDeflate: false,
             maxPayload: 1024 * 1024,

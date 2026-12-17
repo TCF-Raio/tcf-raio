@@ -73,11 +73,18 @@ chmod 755 "$lib/node"
 cd "$repo"
 version=$(node --input-type=module -e 'import{readFileSync}from"node:fs";const v=readFileSync("apps/agent/agent.mjs","utf8").match(/^export const VERSION = "(\d+\.\d+\.\d+)";/m)?.[1];if(!v)process.exit(1);console.log(v)')
 app_version=$version
-banner='import { createRequire } from "node:module";const require=createRequire(import.meta.url);'
+banner='import { createRequire as __tcfCriarRequire } from "node:module";const require=__tcfCriarRequire(import.meta.url);'
 node_modules/.bin/esbuild apps/agent/desktop.mjs --bundle --platform=node --target=node22 --format=esm --outfile="$lib/desktop.mjs" --banner:js="$banner" --external:bufferutil --external:utf-8-validate
 node_modules/.bin/esbuild apps/agent/processo-executor.mjs --bundle --platform=node --target=node22 --format=esm --outfile="$lib/processo-executor.mjs"
 node_modules/.bin/esbuild apps/agent/codigo-worker.mjs --bundle --platform=node --target=node22 --format=esm --outfile="$lib/codigo-worker.mjs" --banner:js="$banner"
 node_modules/.bin/esbuild apps/agent/navegador-nativo.mjs --bundle --platform=node --target=node22 --format=esm --outfile="$lib/navegador-nativo.mjs"
+node_modules/.bin/esbuild apps/agent/planilha-cli.mjs --bundle --platform=node --target=node22 --format=esm --outfile="$lib/planilha-cli.mjs" --banner:js="$banner"
+for modulo in desktop processo-executor codigo-worker navegador-nativo planilha-cli; do
+  node --check "$lib/$modulo.mjs"
+done
+install -m 755 scripts/macos/tcf-mac "$lib/tcf-mac"
+install -m 644 node_modules/fflate/LICENSE "$lib/LICENSE-fflate"
+install -m 644 node_modules/@xmldom/xmldom/LICENSE "$lib/LICENSE-xmldom"
 install -m 644 node_modules/ws/LICENSE "$lib/LICENSE-ws"
 install -m 644 node_modules/jose/LICENSE.md "$lib/LICENSE-jose"
 install -m 644 apps/web/public/fontes/OFL-Geist.txt "$lib/OFL-Geist.txt"
