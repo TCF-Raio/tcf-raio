@@ -165,6 +165,20 @@ jobs:
           "$lib/node" -e 'const assert=require("node:assert/strict"); assert.equal(process.arch,process.env.TCF_ARCH);assert.equal(require(process.argv[1]).version,"2.3.0.30818")' "$lib/navegador-extensao/manifest.json"
           CLI="$lib/planilha-cli.mjs" "$lib/node" --test ci-mac/planilha-cli.test.mjs
 
+      - name: Verificar trava real durante uma reinstalação concorrente
+        timeout-minutes: 3
+        run: |
+          set -eu
+          for _ in $(seq 1 30); do
+            test ! -s "$HOME/Library/Application Support/TCF Raio/estado/vinculo.json" || break
+            sleep 1
+          done
+          export PROVAS="$RUNNER_TEMP/concorrencia-atualizacao"
+          mkdir "$PROVAS"
+          bash ci-mac/cenarios.sh f
+          grep -q '^OK   f)' "$PROVAS/cenarios.txt"
+          ! grep -q '^FALHA' "$PROVAS/cenarios.txt" || exit 1
+
       - name: d) Provas logo após instalar
         if: always()
         continue-on-error: true

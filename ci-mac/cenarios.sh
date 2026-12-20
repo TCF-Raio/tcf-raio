@@ -169,19 +169,62 @@ e)
   else falha "e) códigos $c1 $c2 $c3 $c4, janela=$j, processos=$resto"; fi
   ;;
 f)
-  # Dois instaladores ao mesmo tempo: um termina, o outro recusa com mensagem clara; nada corrompe.
+  # Segurar o primeiro dentro da seção protegida. A trava espera até 2 s,
+  # portanto uma rede rápida pode deixar a segunda instalação passar em série.
   antes=$(soma "$estado/vinculo.json")
-  rm -rf "$base/vidro"   # o primeiro demora (baixa o vidro de novo)
-  instalar_fundo "$PROVAS/cenario-f-1.log"; primeiro=$!
-  for _ in $(seq 1 400); do grep -q 'TCF Raio Desktop' "$PROVAS/cenario-f-1.log" && break; sleep 0.05; done
+  [ -n "$antes" ] || { falha "f) não há vínculo de teste para comparar"; exit 1; }
+  pacote=$(mktemp -d "$RUNNER_TEMP/concorrencia.XXXXXX") || exit 1
+  nome="tcf-raio-macos-$TCF_ARCH-latest.tar.gz"
+  (cd "$RUNNER_TEMP/site/download" && shasum -a 256 -c "$nome.sha256" && tar -xzf "$nome" -C "$pacote") || exit 1
+  instalador="$pacote/TCF Raio/instalar.sh"
+  retomar() {
+    if [ -n "$pausado" ]; then kill -CONT "$pausado" 2>/dev/null || :; pausado=; fi
+  }
+  pausado=
+  trap retomar EXIT
+  TCF_RAIO_ORIGEM="$site" LANG=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8 /bin/sh "$instalador" > "$PROVAS/cenario-f-1.log" 2>&1 &
+  primeiro=$!
+  # Só o shell do pacote de teste, filho de lockf e neto da chamada acima.
+  for _ in $(seq 1 600); do
+    kill -0 "$primeiro" 2>/dev/null || break
+    if ls -d "$base"/.instalacao.* >/dev/null 2>&1; then
+      filho=$(/bin/ps -ww -axo pid=,ppid=,command= | awk -v p="$primeiro" -v cmd="/bin/sh $instalador" '
+        { pid=$1; pai=$2; if (pai==p && ($3=="/usr/bin/lockf" || $3=="lockf")) lock[pid]=1
+          sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+/, ""); if ($0==cmd) candidato[pid]=pai }
+        END { for (pid in candidato) if (lock[candidato[pid]]) print pid }')
+      case "$filho" in ''|*[!0-9]*) ;; *) if kill -STOP "$filho"; then pausado="$filho"; break; fi ;; esac
+    fi
+    sleep 0.05
+  done
+  if [ -z "$pausado" ]; then wait "$primeiro"; falha 'f) não foi possível confirmar a sobreposição'; exit 1; fi
+  # Deixa a cópia que possa ter sido iniciada pelo shell terminar antes da leitura.
+  sleep 1
+  ocupado() {
+    /usr/bin/lockf -k -s -t 0 "$base/instalacao.lock" /bin/sh -c :
+    [ "$?" = 75 ] && /bin/ps -p "$pausado" -o state= | grep -q T
+  }
+  inventario() {
+    /usr/bin/find "$base" -path "$base/estado" -prune -o -path "$base/vidro" -prune -o -exec /usr/bin/stat -f '%i %m %z %N' {} + | LC_ALL=C sort
+  }
+  ocupado || { retomar; wait "$primeiro"; falha 'f) trava do primeiro não foi confirmada'; exit 1; }
+  inventario > "$pacote/antes"
   instalar "$PROVAS/cenario-f-2.log"; c2=$?
+  ocupado && travado=1 || travado=0
+  inventario > "$pacote/depois"
+  cmp -s "$pacote/antes" "$pacote/depois" && [ -s "$pacote/antes" ] && intacto=1 || intacto=0
+  retomar
   wait "$primeiro"; c1=$?
   depois=$(soma "$estado/vinculo.json")
   sobras=$(ls -d "$base"/.instalacao.* 2>/dev/null | wc -l | tr -d ' ')
   espera_janela 45 && j=1 || j=0
-  if [ "$c1" = 0 ] && [ "$c2" != 0 ] && grep -q 'Outra instalação ou remoção do TCF Raio está em andamento' "$PROVAS/cenario-f-2.log" && [ "$sobras" = 0 ] && [ "$j" = 1 ] && [ "$antes" = "$depois" ]; then
-    ok "f) dois instaladores juntos → o 1º terminou (0), o 2º recusou ($c2) com «Outra instalação ou remoção… em andamento»; sem diário, janela na tela, mesma chave"
-  else falha "f) c1=$c1 c2=$c2 sobras=$sobras janela=$j mesma_chave=$([ -n "$antes" ] && [ "$antes" = "$depois" ] && echo sim || echo não)"; fi
+  if [ "$c1" = 0 ] && [ "$c2" = 75 ] && [ "$travado" = 1 ] && [ "$intacto" = 1 ] &&
+     grep -q 'Outra instalação ou remoção do TCF Raio está em andamento' "$PROVAS/cenario-f-2.log" &&
+     [ "$sobras" = 0 ] && [ "$j" = 1 ] && [ "$antes" = "$depois" ]; then
+    ok "f) trava mantida, diário e arquivos intactos, 2º recusado com 75, 1º terminou com 0, janela e vínculo preservados"
+  else
+    falha "f) c1=$c1 c2=$c2 trava=$travado intacto=$intacto sobras=$sobras janela=$j mesma_chave=$([ "$antes" = "$depois" ] && echo sim || echo não)"
+    exit 1
+  fi
   ;;
 g)
   # Ícone clicado durante uma reinstalação, no meio do download do vidro: o instalador vivo termina intacto.
