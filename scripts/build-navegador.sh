@@ -123,12 +123,16 @@ rm -rf -- "$store"
   manifest.version = base.join(".") + "." + ((parseInt(hash.digest("hex").slice(0, 8), 16) % 65000) + 1);
   fs.writeFileSync(file, JSON.stringify(manifest));
 ' "$out/extensao"
+# A raiz relativa dos módulos deve coincidir com a usada no pacote instalado.
+(
+cd "$src"
 for entry in index daemon; do
   "$esbuild" "$src/packages/mcp/dist/$entry.js" --bundle --platform=node --target=node22 --format=esm \
     --outfile="$out/servidor/$entry.js" --log-level=warning \
     --banner:js='import { createRequire as __tcfRequire } from "node:module";const require=__tcfRequire(import.meta.url);' \
     --external:bufferutil --external:utf-8-validate --external:playwright-core
 done
+)
 # O playwright-core não aceita ser empacotado num arquivo só (procura a própria pasta): vai ao lado.
 core=$(readlink -f "$src/packages/mcp/node_modules/playwright-core")
 cp -rL "$core" "$out/servidor/node_modules/playwright-core"

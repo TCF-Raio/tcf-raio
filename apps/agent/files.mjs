@@ -72,8 +72,32 @@ export function browserPolicy(rules, { refused, home }) {
   };
 }
 
-const ackOf = (id, outcome) =>
-  outcome.ok ? { id, ok: true, result: outcome.result } : { id, ok: false, error: outcome.error };
+// Só sinais fechados. A mensagem, o retorno e o histórico local nunca alimentam o código.
+// O campo opcional não determina ok. O relay anterior ignora esta propriedade do ACK.
+function failureCode(error) {
+  if (error?.blocked === true) return "policy_blocked";
+  if (error?.code === "EACCES" || error?.code === "EPERM" ||
+      (error instanceof ToolError && error.permissionDenied === true)) return "permission_denied";
+  if (error instanceof ToolError && error.timedOut === true) return "agent_timeout";
+  return error instanceof ToolError ? "agent_error" : "unknown";
+}
+
+function ackOf(id, tool, outcome) {
+  if (!outcome.ok) {
+    const code = outcome.timedOut ? "agent_timeout" : outcome.failureCode;
+    return { id, ok: false, error: outcome.error, diagnostic: { code } };
+  }
+  const { result } = outcome;
+  const ack = { id, ok: true, result };
+  if (tool === "executar_comando") {
+    if (result?.tempo_esgotado === true) ack.diagnostic = { code: "agent_timeout" };
+    else if (Number.isSafeInteger(result?.codigo_saida) && result.codigo_saida !== 0)
+      ack.diagnostic = { code: "tool_nonzero" };
+  } else if (tool === "navegador" && result?.falhou === true) {
+    ack.diagnostic = { code: "tool_failed" };
+  }
+  return ack;
+}
 
 const uuid =
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -491,18 +515,18 @@ export async function createFileAgent({
     if (!message || typeof message.id !== "string" || !uuid.test(message.id)) return;
     const { id, tool, payload } = message;
     if (!validateFileCall(tool, payload))
-      return { id, ok: false, error: "Ferramenta ou argumentos inválidos para esta versão do agente." };
+      return { id, ok: false, diagnostic: { code: "invalid_request" }, error: "Ferramenta ou argumentos inválidos para esta versão do agente." };
     // Restrição enviada pelo relay. Valor desconhecido ou ferramenta fora da lista: recusa (nunca
     // executa «sem restrição» um pedido que veio marcado).
     const restrita = message.restricao !== undefined;
     if (restrita && (message.restricao !== RESTRICAO_ARQUIVOS || !ferramentaRestritaPermitida(tool, payload)))
-      return { id, ok: false, error: "Esta ação não está disponível nesta conexão do TCF Raio (só arquivos)." };
-    if (camada.nome === "windows" && processNames.includes(tool)) return { id, ok: false, error: PROCESS_NOT_AVAILABLE };
+      return { id, ok: false, diagnostic: { code: "policy_blocked" }, error: "Esta ação não está disponível nesta conexão do TCF Raio (só arquivos)." };
+    if (camada.nome === "windows" && processNames.includes(tool)) return { id, ok: false, diagnostic: { code: "agent_error" }, error: PROCESS_NOT_AVAILABLE };
     // A system whose tools are not ready refuses every action before anything else.
     if (camada.ferramentasLiberadas !== true) return { id, ok: false, error: SYSTEM_NOT_READY };
     if (windowsClosed || !active() || running.has(id) || inflight.has(id)) return;
     if (running.size >= maxConcurrent)
-      return { id, ok: false, error: "O agente está ocupado com outras ações; tente de novo em instantes." };
+      return { id, ok: false, diagnostic: { code: "agent_error" }, error: "O agente está ocupado com outras ações; tente de novo em instantes." };
     if (++actions % sweepEvery === 0) sweep();
     running.add(id);
     const started = Date.now();
@@ -565,6 +589,7 @@ export async function createFileAgent({
               ok: false,
               uncertain: error?.uncertain === true,
               blocked: Boolean(error?.blocked),
+              failureCode: failureCode(error),
               // Sob restrição, a recusa não manda ligar o terminal (isso não liberaria esta conexão).
               error: truncate(restrita && error?.blocked && /^(Com o terminal desligado|O terminal está desligado)/.test(error.message)
                 ? RECUSA_RESTRITA
@@ -606,7 +631,7 @@ export async function createFileAgent({
           .then(async (real) => {
             if (real.uncertain) return;
             await settle(real);
-            if (!readOnly) late(ackOf(id, real));
+            if (!readOnly) late(ackOf(id, tool, real));
           })
           .catch(() => {})
           .finally(() => inflight.delete(id));
@@ -635,7 +660,7 @@ export async function createFileAgent({
         })
         .catch(() => {});
       if (result.timedOut && !readOnly) return;
-      return ackOf(id, result);
+      return ackOf(id, tool, result);
     } catch {
       // A lost receipt write keeps the operation pending and never runs it again.
       return;

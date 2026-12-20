@@ -243,7 +243,7 @@ export function createBrowserBridge({
             clientInfo: { name: "TCF Raio", title: "TCF Raio", version },
           }).promise,
           new Promise((_, reject) => {
-            timer = setTimeout(reject, startTimeoutMs, new ToolError("O componente de navegador não respondeu ao iniciar."));
+            timer = setTimeout(reject, startTimeoutMs, new ToolError("O componente de navegador não respondeu ao iniciar.", { timedOut: true }));
           }),
         ]);
       } catch (error) {
@@ -357,6 +357,7 @@ export function createBrowserBridge({
                   ? "O navegador não respondeu em " + Math.round(timeoutMs / 1000) +
                     " s. O que já tinha sido feito na página continua feito. Confira com snapshot antes de repetir."
                   : "O componente de navegador não respondeu em " + Math.round(timeoutMs / 1000) + " s e os comandos não chegaram a ser enviados. Nada rodou: repita.",
+                { timedOut: true },
               ),
             );
           }, timeoutMs);

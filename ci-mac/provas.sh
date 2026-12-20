@@ -15,7 +15,7 @@ case "$acao" in
     for pid in $(awk -F'\t' '$3=="\"TCF Raio\"" {print $1}' "$PROVAS/janelas-$nome.txt"); do
       echo "nome registrado do pid $pid (Dock/menus): $(/usr/bin/lsappinfo info -only name "$(/usr/bin/lsappinfo find pid="$pid" 2>/dev/null)" 2>/dev/null | tr -d '\n')" >> "$PROVAS/janelas-$nome.txt"
     done
-    echo "--- janelas na tela ($nome) ---"; cat "$PROVAS/janelas-$nome.txt"
+    echo "--- janelas na tela ($nome) ---"; wc -l < "$PROVAS/janelas-$nome.txt"
     ;;
   processos)
     {
@@ -26,7 +26,7 @@ case "$acao" in
       echo "### launchctl print"
       /bin/launchctl print "gui/$(id -u)/br.com.tcfraio.agente" 2>&1 | /usr/bin/head -n 60
     } > "$PROVAS/processos-$nome.txt" 2>&1
-    cat "$PROVAS/processos-$nome.txt"
+    wc -l < "$PROVAS/processos-$nome.txt"
     ;;
   estado)
     {
@@ -43,7 +43,7 @@ case "$acao" in
       for f in "$HOME/Library/Logs/TCF Raio"/*; do [ -f "$f" ] && { echo "### $f"; /usr/bin/tail -n 80 "$f"; }; done
       echo "### NativeMessagingHosts"; /usr/bin/find "$HOME/Library/Application Support" -maxdepth 4 -name 'br.com.tcfraio*' 2>/dev/null
     } > "$PROVAS/estado-$nome.txt" 2>&1
-    cat "$PROVAS/estado-$nome.txt"
+    wc -l < "$PROVAS/estado-$nome.txt"
     ;;
   *) echo "ação desconhecida: $acao" >&2; exit 2 ;;
 esac

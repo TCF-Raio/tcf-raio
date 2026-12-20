@@ -68,9 +68,12 @@ const clipListField = (value) => {
 };
 
 export class ToolError extends Error {
-  constructor(message, { blocked = false } = {}) {
+  constructor(message, { blocked = false, osCode, timedOut = false } = {}) {
     super(message);
     this.blocked = blocked;
+    // Preserva só o sinal necessário quando a exceção do sistema vira texto para a pessoa.
+    if (osCode === "EPERM" || osCode === "EACCES") this.permissionDenied = true;
+    if (timedOut) this.timedOut = true;
   }
 }
 export const PROCESS_NOT_AVAILABLE = "Processos longos ainda não estão disponíveis no Windows nesta versão. Use executar_comando.";
@@ -548,7 +551,7 @@ async function openFileOn(camada, path, flags) {
   try {
     return await open(path, flags | camada.O_NAO_BLOQUEAR);
   } catch (error) {
-    throw new ToolError(describeError(error, path));
+    throw new ToolError(describeError(error, path), { osCode: error?.code });
   }
 }
 
@@ -741,7 +744,7 @@ export function createTools({
     try {
       await access(path, constants.W_OK);
     } catch (error) {
-      throw new ToolError(describeError(error, path));
+      throw new ToolError(describeError(error, path), { osCode: error?.code });
     }
   }
 
@@ -755,7 +758,7 @@ export function createTools({
     const folder = dirname(real);
     const tail = copy ? " Cópia anterior: " + copy + "." : "";
     const intact = (error) =>
-      error instanceof ToolError ? error : new ToolError(describeError(error, path) + ". O arquivo original não foi alterado." + tail);
+      error instanceof ToolError ? error : new ToolError(describeError(error, path) + ". O arquivo original não foi alterado." + tail, { osCode: error?.code });
     if (info.nlink <= 1) {
       const temp = join(folder, tempName(real));
       let handle = null;
@@ -828,6 +831,7 @@ export function createTools({
           describeError(error, path) +
             (restored ? ". O conteúdo anterior foi restaurado; o arquivo não foi alterado." : ". O arquivo pode ter ficado incompleto.") +
             tail,
+          { osCode: error?.code },
         );
       }
     } finally {
@@ -843,7 +847,7 @@ export function createTools({
       folder = await opendir(dir, { bufferSize: 256 });
     } catch (error) {
       if (error.code === "ENOTDIR") throw new ToolError("Não é uma pasta: " + dir);
-      throw new ToolError(describeError(error, dir));
+      throw new ToolError(describeError(error, dir), { osCode: error?.code });
     }
     // Reads in a stream: keeps the first entries, only counts the rest and stops at
     // a ceiling, so a folder with millions of names costs neither memory nor minutes.
@@ -862,7 +866,7 @@ export function createTools({
         }
       }
     } catch (error) {
-      throw new ToolError(describeError(error, dir));
+      throw new ToolError(describeError(error, dir), { osCode: error?.code });
     }
     shown.sort(byName);
     const detailed = await Promise.all(
@@ -978,6 +982,7 @@ export function createTools({
         throw new ToolError(
           describeError(error, path) +
             (restored ? ". Nada foi acrescentado; o arquivo ficou como estava." : ". O final do arquivo pode ter ficado com parte do texto."),
+          { osCode: error?.code },
         );
       }
       return {
@@ -1001,6 +1006,7 @@ export function createTools({
         error.code === "EEXIST"
           ? "O arquivo já existe (use modo 'substituir' ou 'acrescentar'): " + path
           : describeError(error, path),
+        { osCode: error?.code },
       );
     }
     try {
@@ -1009,7 +1015,7 @@ export function createTools({
     } catch (error) {
       await handle.close().catch(() => {});
       await unlink(path).catch(() => {});
-      throw new ToolError(describeError(error, path) + ". O arquivo novo não foi criado.");
+      throw new ToolError(describeError(error, path) + ". O arquivo novo não foi criado.", { osCode: error?.code });
     }
     await handle.close();
     await syncFolder(dirname(path));
@@ -1030,7 +1036,7 @@ export function createTools({
     try {
       await mkdir(dirname(path), { recursive: true });
     } catch (error) {
-      throw new ToolError(describeError(error, dirname(path)));
+      throw new ToolError(describeError(error, dirname(path)), { osCode: error?.code });
     }
     return withLocks([path], async () => {
       stopIfCancelled(signal, path);
@@ -1039,7 +1045,7 @@ export function createTools({
       try {
         info = await stat(path);
       } catch (error) {
-        if (error.code !== "ENOENT") throw new ToolError(describeError(error, path));
+        if (error.code !== "ENOENT") throw new ToolError(describeError(error, path), { osCode: error?.code });
         if (await lstat(path).then(() => true, () => false))
           throw new ToolError(
             modo === "criar"
@@ -1147,7 +1153,7 @@ export function createTools({
     try {
       sourceInfo = await lstat(source);
     } catch (error) {
-      throw new ToolError(describeError(error, source));
+      throw new ToolError(describeError(error, source), { osCode: error?.code });
     }
     // A link counts as a folder here: moving a link to a folder to projeto/.vscode would make
     // a .vscode whose files are written through the folder it points to.
@@ -1178,7 +1184,7 @@ export function createTools({
       const existing = await stat(target);
       if (existing.isDirectory() && target !== source) target = join(target, basename(source));
     } catch (error) {
-      if (error.code !== "ENOENT") throw new ToolError(describeError(error, target));
+      if (error.code !== "ENOENT") throw new ToolError(describeError(error, target), { osCode: error?.code });
     }
     if (target === source) throw new ToolError("Origem e destino são o mesmo caminho: " + source);
     if (sourceInfo.isDirectory() && (target + sep).startsWith(source + sep))
@@ -1191,13 +1197,13 @@ export function createTools({
     stopIfCancelled(signal, source);
     const taken = await lstat(target).then(() => true, (error) => {
       if (error.code === "ENOENT") return false;
-      throw new ToolError(describeError(error, target));
+      throw new ToolError(describeError(error, target), { osCode: error?.code });
     });
     if (taken) throw new ToolError("O destino já existe; nada foi sobrescrito: " + target);
     try {
       await mkdir(dirname(target), { recursive: true });
     } catch (error) {
-      throw new ToolError(describeError(error, dirname(target)));
+      throw new ToolError(describeError(error, dirname(target)), { osCode: error?.code });
     }
     const moved = { arquivo: source, destino: target, tipo: kind(sourceInfo) };
     if (!sourceInfo.isDirectory()) {
@@ -1208,7 +1214,7 @@ export function createTools({
           await unlink(source);
         } catch (error) {
           await unlink(target).catch(() => {});
-          throw new ToolError(describeError(error, source));
+          throw new ToolError(describeError(error, source), { osCode: error?.code });
         }
         return moved;
       } catch (error) {
@@ -1229,7 +1235,7 @@ export function createTools({
             }
           } catch (copyError) {
             await undo();
-            throw new ToolError(describeError(copyError, target));
+            throw new ToolError(describeError(copyError, target), { osCode: copyError?.code });
           }
           if (signal?.aborted) {
             await undo();
@@ -1239,7 +1245,7 @@ export function createTools({
             await unlink(source);
           } catch (unlinkError) {
             await undo();
-            throw new ToolError(describeError(unlinkError, source));
+            throw new ToolError(describeError(unlinkError, source), { osCode: unlinkError?.code });
           }
           return moved;
         }
@@ -1251,7 +1257,7 @@ export function createTools({
     } catch (error) {
       if (error.code === "EXDEV")
         throw new ToolError("Mover pastas entre discos diferentes não é suportado aqui; use executar_comando com mv: " + source);
-      throw new ToolError(describeError(error, target));
+      throw new ToolError(describeError(error, target), { osCode: error?.code });
     }
     return moved;
   }
@@ -1265,7 +1271,7 @@ export function createTools({
     try {
       if (!(await stat(root)).isDirectory()) throw new ToolError("Não é uma pasta: " + root);
     } catch (error) {
-      throw new ToolError(describeError(error, root));
+      throw new ToolError(describeError(error, root), { osCode: error?.code });
     }
     const needle = padrao.normalize("NFC").toLowerCase();
     const glob = /[*?]/.test(needle) ? globMatcher(needle) : null;
@@ -1594,7 +1600,7 @@ export function createTools({
     try {
       rootInfo = await stat(root);
     } catch (error) {
-      throw new ToolError(describeError(error, root));
+      throw new ToolError(describeError(error, root), { osCode: error?.code });
     }
     if (!rootInfo.isDirectory() && !rootInfo.isFile())
       throw new ToolError("Não é uma pasta nem um arquivo comum: " + root);
@@ -1880,7 +1886,7 @@ export function createTools({
       try {
         child = spawn(rgBin, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
       } catch (error) {
-        sessao.erro = new ToolError("Não foi possível iniciar o ripgrep: " + describeError(error));
+        sessao.erro = new ToolError("Não foi possível iniciar o ripgrep: " + describeError(error), { osCode: error?.code });
         stopSearchSession(sessao);
         return;
       }
@@ -2094,7 +2100,7 @@ export function createTools({
         waking?.();
       });
       child.on("error", (error) => {
-        if (!sessao.parada) sessao.erro = new ToolError("Falha ao executar ripgrep: " + describeError(error));
+        if (!sessao.parada) sessao.erro = new ToolError("Falha ao executar ripgrep: " + describeError(error), { osCode: error?.code });
         processClosed = true;
         streamEnded = true;
         waking?.();
@@ -2137,7 +2143,7 @@ export function createTools({
       sessao.terminou = true;
       notifySearchWaiters(sessao);
     })().catch((error) => {
-      if (!sessao.parada) sessao.erro = error instanceof ToolError ? error : new ToolError(describeError(error));
+      if (!sessao.parada) sessao.erro = error instanceof ToolError ? error : new ToolError(describeError(error), { osCode: error?.code });
       stopSearchSession(sessao);
     });
   }
@@ -2169,7 +2175,7 @@ export function createTools({
           workerData: { padrao, regex, diferenciar_maiusculas, contexto, maxLineChars },
         });
       } catch (error) {
-        sessao.erro = new ToolError("Não foi possível iniciar o worker de busca: " + describeError(error));
+        sessao.erro = new ToolError("Não foi possível iniciar o worker de busca: " + describeError(error), { osCode: error?.code });
         stopSearchSession(sessao);
         return;
       }
@@ -2313,7 +2319,7 @@ export function createTools({
       sessao.terminou = true;
       notifySearchWaiters(sessao);
     })().catch((error) => {
-      if (!sessao.parada) sessao.erro = error instanceof ToolError ? error : new ToolError(describeError(error));
+      if (!sessao.parada) sessao.erro = error instanceof ToolError ? error : new ToolError(describeError(error), { osCode: error?.code });
       stopSearchSession(sessao);
     });
   }
@@ -2383,7 +2389,7 @@ export function createTools({
     try {
       info = await lstat(path);
     } catch (error) {
-      throw new ToolError(describeError(error, path));
+      throw new ToolError(describeError(error, path), { osCode: error?.code });
     }
     const result = {
       caminho: path,
@@ -2579,7 +2585,7 @@ export function createTools({
       stopIfCancelled(signal, path);
       const existente = await stat(path).catch((error) => {
         if (error.code === "ENOENT") return null;
-        throw new ToolError(describeError(error, path));
+        throw new ToolError(describeError(error, path), { osCode: error?.code });
       });
       if (existente?.isDirectory()) return { pasta: path, criada: false };
       // Link pendurado ou arquivo: o caminho existe e não é pasta. stat segue o link.
@@ -2594,7 +2600,7 @@ export function createTools({
           if (deNovo?.isDirectory()) return { pasta: path, criada: false };
           throw new ToolError("Já existe e não é uma pasta: " + path);
         }
-        throw new ToolError(describeError(error, path));
+        throw new ToolError(describeError(error, path), { osCode: error?.code });
       }
       if (primeiro === undefined) return { pasta: path, criada: false };
       await syncFolder(path);
@@ -2630,7 +2636,7 @@ export function createTools({
         if (!(await wait(stat(cwd))).isDirectory()) throw new ToolError("A pasta de trabalho não é uma pasta: " + cwd);
       } catch (error) {
         if (error instanceof ToolError) throw error;
-        throw new ToolError("A pasta de trabalho " + describeError(error) + ": " + cwd);
+        throw new ToolError("A pasta de trabalho " + describeError(error) + ": " + cwd, { osCode: error?.code });
       }
       const { blocked, readable } = await wait(shield());
       return await runCommand({
@@ -2679,7 +2685,7 @@ export function createTools({
     catch (error) {
       if (error?.uncertain) throw error;
       if (error instanceof ToolError || error?.blocked) throw error;
-      throw new ToolError(error.message);
+      throw new ToolError(error.message, { osCode: error?.code });
     }
   };
   const iniciar_processo = processCall((payload, { id, digest, signal } = {}) =>

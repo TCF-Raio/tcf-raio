@@ -1062,10 +1062,10 @@ const PAGE = `<!--sessao-->
         <h2>Configurar o ChatGPT você mesmo</h2>
         @MAC_MANUAL@
         <ol class="manual-passos">
-          <li>No ChatGPT, abra <strong>Plugins</strong>, clique em <strong>Adicionar</strong> e escolha <strong>Adicionar servidor MCP personalizado</strong>. <a class="botao" href="@CHATGPT_CONNECTORS_URL@" target="_blank" rel="noopener noreferrer">Abrir os Plugins do ChatGPT</a></li>
+          <li>No ChatGPT, abra <strong>Plugins</strong>. Se o TCF Raio já estiver na lista, confira o endereço e reconecte o plugin existente. Só se ele não estiver lá, clique em <strong>Adicionar</strong> e escolha <strong>Adicionar servidor MCP personalizado</strong>. <a class="botao" href="@CHATGPT_CONNECTORS_URL@" target="_blank" rel="noopener noreferrer">Abrir os Plugins do ChatGPT</a></li>
           <li>Nome: <strong>TCF Raio</strong>. Em <strong>URL do servidor</strong>, cole este endereço:
             <div class="copia"><code data-manual-url>@MCP_URL@</code><button type="button" data-manual-copiar>Copiar</button></div>
-            Autenticação: <strong>OAuth</strong>. Marque <strong>Entendo e quero continuar</strong> e clique em <strong>Criar como plugin</strong>. <small>Já existe um com esse nome? Use <strong>TCF Raio 2</strong>.</small></li>
+            Autenticação: <strong>OAuth</strong>. Marque <strong>Entendo e quero continuar</strong> e clique em <strong>Criar como plugin</strong>.</li>
           <li>Clique em <strong>Continuar em TCF Raio</strong>, escolha este computador e clique em <strong>Autorizar</strong>.</li>
         </ol>
         <p class="nota" data-manual-conferir role="status">Para conferir, peça no ChatGPT: <em>“Use o TCF Raio para listar a minha pasta pessoal”</em>. Quando der certo, esta janela avisa.</p>
@@ -1108,7 +1108,7 @@ const PAGE = `<!--sessao-->
       <div class="passo" data-passo hidden>
         <p class="passo-num">Passo 2 de 5</p>
         <h2>Abra a página de Plugins</h2>
-        <p>No ChatGPT, abra <strong>Plugins</strong>. Clique em <strong>Adicionar</strong> e escolha <strong>Adicionar servidor MCP personalizado</strong>.</p>
+        <p>No ChatGPT, abra <strong>Plugins</strong>. Se o TCF Raio já estiver na lista, confira o endereço e reconecte o plugin existente. Só se ele não estiver lá, clique em <strong>Adicionar</strong> e escolha <strong>Adicionar servidor MCP personalizado</strong>.</p>
         <p><a class="botao" href="@CHATGPT_CONNECTORS_URL@" target="_blank" rel="noopener noreferrer">Abrir os Plugins do ChatGPT</a></p>
       </div>
       <div class="passo" data-passo hidden>
@@ -1116,7 +1116,7 @@ const PAGE = `<!--sessao-->
         <h2>Preencha os dados do TCF Raio</h2>
         <p>Nome: <strong>TCF Raio</strong>. Em <strong>URL do servidor</strong>, cole o endereço abaixo. Autenticação: deixe <strong>OAuth</strong>. Marque <strong>Entendo e quero continuar</strong> e clique em <strong>Criar como plugin</strong>.</p>
         <div class="copia"><code data-mcp-url>@MCP_URL@</code><button type="button" data-copiar>Copiar endereço</button></div>
-        <p class="nota">Apareceu «Já existe um aplicativo com esse nome»? Troque o nome para <strong>TCF Raio 2</strong> e crie de novo. O ícone é opcional: <a href="@SITE@/icone-chatgpt.png" target="_blank" rel="noopener noreferrer">baixar o ícone do TCF Raio</a>.</p>
+        <p class="nota">Apareceu «Já existe um aplicativo com esse nome»? Volte à lista de plugins e confira o endereço do TCF Raio antes de reconectar. O ícone é opcional: <a href="@SITE@/icone-chatgpt.png" target="_blank" rel="noopener noreferrer">baixar o ícone do TCF Raio</a>.</p>
       </div>
       <div class="passo" data-passo hidden>
         <p class="passo-num">Passo 4 de 5</p>
@@ -1526,22 +1526,6 @@ const SCRIPT = `(async () => {
   next.addEventListener("click", () => (step === steps.length - 1 ? show("geral") : showStep(step + 1)));
   showStep(0);
   // Copiar o endereço do TCF Raio (o passo a passo desta aba e o passo à mão dos Primeiros passos).
-  function copiarEndereco(copy, address, rotulo) {
-    copy.addEventListener("click", async () => {
-      let done = false;
-      try { await navigator.clipboard.writeText(address.textContent.trim()); done = true; }
-      catch {
-        // Sem acesso à área de transferência: deixa o endereço selecionado para copiar à mão.
-        const range = document.createRange();
-        range.selectNodeContents(address);
-        const selection = getSelection();
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }
-      copy.textContent = done ? "Copiado!" : ($("[data-mac-manual]") ? "Selecionado: aperte ⌘C" : "Selecionado: aperte Ctrl+C");
-      setTimeout(() => (copy.textContent = rotulo), 2500);
-    });
-  }
   copiarEndereco($("[data-copiar]"), $("[data-mcp-url]"), "Copiar endereço");
   copiarEndereco($("[data-manual-copiar]"), $("[data-manual-url]"), "Copiar");
   for (const botao of document.querySelectorAll("[data-mac-copiar]"))
@@ -1705,21 +1689,24 @@ const SCRIPT = `(async () => {
     }
   });
   const copiarVinculo = $("[data-copiar-vinculo]");
-  copiarVinculo.addEventListener("click", async () => {
-    const valor = $("[data-codigo-valor]");
-    try {
-      await navigator.clipboard.writeText(valor.textContent);
-      copiarVinculo.textContent = "Copiado!";
-    } catch {
-      const range = document.createRange();
-      range.selectNodeContents(valor);
-      const selection = getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      copiarVinculo.textContent = "Selecionado: aperte Ctrl+C";
-    }
-    setTimeout(() => (copiarVinculo.textContent = "Copiar"), 2500);
-  });
+  // O código e os endereços usam o mesmo atalho quando a área de transferência falha.
+  function copiarEndereco(copy, address, rotulo) {
+    copy.addEventListener("click", async () => {
+      let done = false;
+      try { await navigator.clipboard.writeText(address.textContent); done = true; }
+      catch {
+        // Sem acesso à área de transferência: seleciona o texto para copiar à mão.
+        const range = document.createRange();
+        range.selectNodeContents(address);
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      copy.textContent = done ? "Copiado!" : ($("[data-mac-manual]") ? "Selecionado: aperte ⌘C" : "Selecionado: aperte Ctrl+C");
+      setTimeout(() => (copy.textContent = rotulo), 2500);
+    });
+  }
+  copiarEndereco(copiarVinculo, $("[data-codigo-valor]"), "Copiar");
   vincular.addEventListener("click", async () => {
     if (over || vincular.disabled) return;
     vincular.disabled = true;
