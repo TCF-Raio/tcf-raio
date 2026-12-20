@@ -197,21 +197,16 @@ f)
     sleep 0.05
   done
   if [ -z "$pausado" ]; then wait "$primeiro"; falha 'f) não foi possível confirmar a sobreposição'; exit 1; fi
-  # Deixa a cópia que possa ter sido iniciada pelo shell terminar antes da leitura.
-  sleep 1
   ocupado() {
     /usr/bin/lockf -k -s -t 0 "$base/instalacao.lock" /bin/sh -c :
     [ "$?" = 75 ] && /bin/ps -p "$pausado" -o state= | grep -q T
   }
-  inventario() {
-    /usr/bin/find "$base" -path "$base/estado" -prune -o -path "$base/vidro" -prune -o -exec /usr/bin/stat -f '%i %m %z %N' {} + | LC_ALL=C sort
-  }
-  ocupado || { retomar; wait "$primeiro"; falha 'f) trava do primeiro não foi confirmada'; exit 1; }
-  inventario > "$pacote/antes"
+  if ! ocupado || ! node ci-mac/inventario-concorrencia.mjs antes "$pacote/antes" "$pausado" || ! ocupado; then
+    retomar; wait "$primeiro"; falha 'f) falta trava ou estabilidade antes da segunda instalação'; exit 1
+  fi
   instalar "$PROVAS/cenario-f-2.log"; c2=$?
   ocupado && travado=1 || travado=0
-  inventario > "$pacote/depois"
-  cmp -s "$pacote/antes" "$pacote/depois" && [ -s "$pacote/antes" ] && intacto=1 || intacto=0
+  node ci-mac/inventario-concorrencia.mjs depois "$pacote/antes" "$pausado" && intacto=1 || intacto=0
   retomar
   wait "$primeiro"; c1=$?
   depois=$(soma "$estado/vinculo.json")

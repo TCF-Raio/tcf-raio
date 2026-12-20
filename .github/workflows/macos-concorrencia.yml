@@ -1,0 +1,97 @@
+name: Mac Intel | Integridade na reinstalação concorrente
+on:
+  push:
+    branches: [macos-teste]
+    paths:
+      - '.github/workflows/macos-concorrencia.yml'
+      - 'ci-mac/inventario-concorrencia.mjs'
+      - 'ci-mac/cenarios.sh'
+permissions:
+  contents: read
+jobs:
+  concorrencia:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    env:
+      TCF_ARCH: x64
+      TCF_DESKTOP_AUTH_ORIGIN: https://tcfraio.com.br
+      PORTA: '8765'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Node 24 (só para compilar o componente do navegador)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - name: Guardar caminho do Node 24
+        run: echo "NODE24=$(dirname "$(command -v node)")" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Preparar janela do teste
+        run: |
+          set -euo pipefail
+          swiftc -O ci-mac/janelas.swift -o "$RUNNER_TEMP/janelas"
+          echo "JANELAS=$RUNNER_TEMP/janelas" >> "$GITHUB_ENV"
+          echo "PROVAS=$RUNNER_TEMP/provas-instalacao" >> "$GITHUB_ENV"
+          mkdir "$RUNNER_TEMP/provas-instalacao"
+          npm ci
+
+      - name: b1) Compilar componente do navegador
+        run: /bin/bash scripts/build-navegador.sh
+
+      - name: b2) Node oficial (SHA-256 conferido)
+        run: |
+          set -euo pipefail
+          versao=$(tr -d '\r\n' < .nvmrc)
+          pasta="$RUNNER_TEMP/node-oficial-$TCF_ARCH"; mkdir -p "$pasta"
+          nome="node-v$versao-darwin-$TCF_ARCH.tar.gz"; base="https://nodejs.org/dist/v$versao"
+          curl --fail -sS -L --proto '=https' --tlsv1.2 "$base/$nome" -o "$pasta/$nome"
+          curl --fail -sS -L --proto '=https' --tlsv1.2 "$base/SHASUMS256.txt" -o "$pasta/SHASUMS256.txt"
+          (cd "$pasta" && awk -v n="$nome" '$2 == n' SHASUMS256.txt > sel.sha256 && test "$(wc -l < sel.sha256 | tr -d ' ')" = 1 && shasum -a 256 -c sel.sha256)
+          echo "TCF_NODE_MACOS_TARBALL=$pasta/$nome" >> "$GITHUB_ENV"
+          echo "TCF_NODE_SHASUMS=$pasta/SHASUMS256.txt" >> "$GITHUB_ENV"
+
+      - name: b3) Empacotar (origem real https://tcfraio.com.br)
+        run: |
+          set -euo pipefail
+          /bin/bash scripts/build-agent-macos.sh "darwin-$TCF_ARCH" dist/macos
+          # O site serve o pacote com o nome «latest»; o .sha256 ao lado, como o instalar-mac.sh espera.
+          site="$RUNNER_TEMP/site"; mkdir -p "$site/download"
+          pacote=$(ls dist/macos/TCF-Raio-*-darwin-$TCF_ARCH-experimental.tar.gz)
+          cp "$pacote" "$site/download/tcf-raio-macos-$TCF_ARCH-latest.tar.gz"
+          (cd "$site/download" && shasum -a 256 "tcf-raio-macos-$TCF_ARCH-latest.tar.gz" > "tcf-raio-macos-$TCF_ARCH-latest.tar.gz.sha256")
+          cp site/instalar-mac.sh "$site/instalar-mac.sh"
+          nohup node ci-mac/servidor.mjs "$site" "$PORTA" > "$RUNNER_TEMP/http.log" 2>&1 &
+          sleep 2; curl -fsSI "http://127.0.0.1:$PORTA/instalar-mac.sh" | head -1
+
+      - name: Comparar os 167 arquivos com o pacote 0.4.30 da mesma arquitetura
+        id: comparar
+        run: node ci-mac/conferir-pacote.mjs "$TCF_ARCH" dist/macos
+
+      - name: c) Instalar como o cliente (curl … | bash), HOME real
+        id: instalar
+        run: |
+          set -o pipefail
+          inicio=$(date +%s)
+          curl -fsSL "http://127.0.0.1:$PORTA/instalar-mac.sh" | TCF_RAIO_ORIGEM="http://127.0.0.1:$PORTA" LANG=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8 bash 2>&1 | tee "$PROVAS/instalar-1.log"
+          codigo=${PIPESTATUS[1]}
+          echo "código de saída do instalador: $codigo; duração $(( $(date +%s) - inicio )) s" | tee -a "$PROVAS/instalar-1.log"
+          exit "$codigo"
+
+      - name: Verificar trava real durante uma reinstalação concorrente
+        timeout-minutes: 3
+        run: |
+          set -eu
+          for _ in $(seq 1 30); do
+            test ! -s "$HOME/Library/Application Support/TCF Raio/estado/vinculo.json" || break
+            sleep 1
+          done
+          export PROVAS="$RUNNER_TEMP/concorrencia-atualizacao"
+          mkdir "$PROVAS"
+          bash ci-mac/cenarios.sh f
+          grep -q '^OK   f)' "$PROVAS/cenarios.txt"
+          ! grep -q '^FALHA' "$PROVAS/cenarios.txt" || exit 1
