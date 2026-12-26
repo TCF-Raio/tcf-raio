@@ -1,3 +1,4 @@
+import { GUIA_TEMAS } from "./guia.mjs";
 // Catálogo MCP do TCF Raio: acesso total ao computador do usuário Linux vinculado.
 // Relay e agente validam as mesmas regras antes de reservar a franquia ou executar.
 export const LIMITS = Object.freeze({
@@ -145,9 +146,11 @@ export const browserName = "navegador";
 export const processNames = ["iniciar_processo", "ler_processo", "enviar_entrada", "encerrar_processo", "listar_processos"];
 // Consultas gratuitas: leem estado que o próprio TCF guarda (saída de processo, páginas de uma
 // busca já iniciada), param a própria busca ou analisam símbolos locais sem efeito colateral.
-// O relay as despacha sem reserva nem liquidação no ledger, dentro do limite gratuito de 60 por minuto.
+// O relay pergunta ao ledger em /admit (sem débito) antes de despachar; sem reserva nem liquidação.
+// Guia e recibos não perguntam. Se o site não conhece admit, a consulta segue. Limite de 60 por minuto.
 export const freeQueryNames = ["ler_processo", "listar_processos", "buscar_mais", "listar_buscas", "parar_busca", "codigo_simbolos", "codigo_referencias", "codigo_diagnosticos", "documentacao"];
 const readOnly = new Set([
+  "guia",
   "ler_processo",
   "listar_processos",
   "listar_pasta",
@@ -169,7 +172,7 @@ const readOnly = new Set([
 ]);
 
 const ACCESS =
-  " Acesso total ao computador Linux vinculado, com as permissões do usuário, sem confirmação no computador; o titular pode revogar o aparelho a qualquer momento no painel do TCF. As pastas internas do TCF Raio (estado e programa) são recusadas.";
+  " Acesso total ao computador vinculado (Linux ou Windows), com as permissões do usuário, sem confirmação no computador; o titular pode revogar o aparelho a qualquer momento no painel do TCF. As pastas internas do TCF Raio (estado e programa) são recusadas.";
 // Mesma descrição em todas as ferramentas e no consultar_recibo do relay.
 export const operationIdSchema = {
   type: "string",
@@ -196,10 +199,16 @@ const processoId = { type: "string", format: "uuid", description: "UUID v4 do pr
 const buscaId = { type: "string", format: "uuid", description: "UUID v4 da busca de conteúdo, recebido em buscar_conteudo; use o mesmo em buscar_mais e parar_busca." };
 
 const definitions = {
+  guia: {
+    description: "Consulta orientações de uso do TCF Raio por tema, gratuitamente, mesmo com o computador offline ou pausado.",
+    access: "",
+    properties: { tema: { type: "string", enum: GUIA_TEMAS } },
+    required: ["tema"],
+  },
   iniciar_processo: {
-    description: "Inicia um processo longo Linux e responde assim que nasceu; sobrevive ao reinício do agente. Usa a mesma guarda de executar_comando e exige Terminal ligado. Até 8 processos simultâneos; saída combinada limitada a 64 MiB. Use ler_processo para acompanhar, sem repetir o comando se houver incerteza. Ainda indisponível no Windows.",
+    description: "Inicia um processo longo e responde assim que nasceu; sobrevive ao reinício do agente. Usa a mesma guarda de executar_comando e exige Terminal ligado. Até 8 processos simultâneos; saída combinada limitada a 64 MiB. Use ler_processo para acompanhar, sem repetir o comando se houver incerteza. Ainda indisponível no Windows.",
     properties: {
-      comando: { type: "string", minLength: 1, maxLength: LIMITS.commandChars, description: "Comando bash, com as mesmas regras de executar_comando." },
+      comando: { type: "string", minLength: 1, maxLength: LIMITS.commandChars, description: "Comando do terminal do computador vinculado (bash no Linux, PowerShell no Windows), com as mesmas regras de executar_comando." },
       pasta: path("Pasta de trabalho (padrão: pasta pessoal)."),
       duracao_max_s: integer(1, 86400, "Duração máxima em segundos (padrão 3600)."),
     },
@@ -216,7 +225,7 @@ const definitions = {
     required: ["processo_id"],
   },
   enviar_entrada: {
-    description: "Envia texto UTF-8 (até 16 KiB) à entrada de um processo rodando; eof fecha a entrada após o texto. Informe texto ou eof. Exige Terminal ligado e revalida o comando original; o texto enviado é entrada do programa e NÃO passa pela lista de bloqueio de comandos. O histórico registra só seu tamanho, nunca o texto.",
+    description: "Envia texto UTF-8 (até 16 KiB) à entrada de um processo rodando; eof fecha a entrada após o texto. Informe texto ou eof. Exige Terminal ligado; o texto enviado (e, sem texto, o comando original) passa pela lista de bloqueio de comandos. O histórico registra só seu tamanho, nunca o texto.",
     properties: { processo_id: processoId, texto: { type: "string", maxLength: 16384, description: "Entrada do programa, até 16 KiB UTF-8; inclua quebra de linha para responder read." }, eof: { type: "boolean", description: "Fecha a entrada depois do texto." } },
     required: ["processo_id"],
   },
@@ -582,13 +591,13 @@ const definitions = {
   },
   executar_comando: {
     description:
-      "Executa um comando no terminal (/bin/bash -lc) como o usuário, na pasta pessoal ou em 'pasta', com tempo limite padrão de 25 s e máximo de 30 s; devolve código de saída, stdout e stderr (cortados com aviso quando grandes). Comandos de administração e destruição em massa (sudo, su, mkfs, dd, mount, shutdown, reboot, rm -rf / ou da pasta pessoal, entre outros) são recusados como proteção contra acidentes; essa lista não é um isolamento.",
+      "Executa um comando no terminal do computador vinculado (bash no Linux, PowerShell no Windows) como o usuário, na pasta pessoal ou em 'pasta', com tempo limite padrão de 25 s e máximo de 30 s; devolve código de saída, stdout e stderr (cortados com aviso quando grandes). Comandos de administração e destruição em massa (sudo, su, mkfs, dd, mount, shutdown, reboot, rm -rf / ou da pasta pessoal, entre outros) são recusados como proteção contra acidentes; essa lista não é um isolamento.",
     properties: {
       comando: {
         type: "string",
         minLength: 1,
         maxLength: LIMITS.commandChars,
-        description: "Linha de comando do bash.",
+        description: "Linha de comando (bash no Linux, PowerShell no Windows).",
       },
       pasta: path("Pasta de trabalho (padrão: pasta pessoal)."),
       tempo_limite_s: integer(1, LIMITS.commandMaxS, "Segundos até encerrar o comando (padrão 25, máximo 30)."),
@@ -596,13 +605,13 @@ const definitions = {
     required: ["comando"],
   },
   navegador: {
-    // Só descreve o que a ferramenta faz, onde age e como se escreve um comando. Nada de instruções ao
-    // modelo e NADA sobre as proteções (o usuário vê, autoriza, pode parar): no teste real de 02/12/2026
-    // o ChatGPT marcou as duas coisas como «Suspicious Instruction» (tentar moldar a avaliação de risco).
+    // Só o que a ferramenta faz e como se escreve um comando. Nada de instruções ao modelo, nada sobre
+    // proteções, permissões, contas logadas ou consequências: em 02/12 e 03/12/2026 o ChatGPT marcou
+    // esses trechos como «Instrução suspeita» (afirmar capacidades e condições para moldar a avaliação
+    // de risco). O risco vai só nas anotações (destructiveHint e openWorldHint).
     description:
-      "Controla o navegador do usuário neste computador pela extensão TCF Raio: navega, clica, digita e lê páginas nas abas do grupo «⚡ TCF Raio», com as contas em que o usuário está logado nesse navegador. Entrada: comandos de texto, um por linha, executados em ordem até o primeiro erro; cada ação devolve uma linha ✓ e cada leitura devolve o resultado. Comandos: goto <url> | back | forward | reload; click <alvo>; fill <alvo> \"<texto>\" [--submit]; type \"<texto>\" (tecla a tecla, no campo em foco); press <tecla>; select <alvo> \"<valor>\"; check <alvo> | uncheck <alvo>; wait <ms> | wait --text \"<texto>\" | wait <alvo>; tab list | tab new [<url>] | tab select <id> | tab close; snapshot [<alvo>] [-i] [--depth N]; find \"<texto>\"; get text|value|count|url|title [<alvo>]; screenshot [<alvo>] (a imagem fica salva no computador e a resposta traz o caminho, quando as permissões do computador deixam); eval \"<função js>\" (roda na página). Outros, com a sintaxe em help <comando>: scroll, hover, drag, upload, download, pdf, dialog, console, requests. Alvos: e12 (referência de um snapshot; as referências mudam depois de navegar), getByRole('button', { name: 'Ir' }), getByLabel/getByText/getByPlaceholder('…') ou CSS. Texto com espaços vai entre aspas duplas. Respostas de estado: SITE_PERMISSION_PENDING (o site aguarda a decisão do usuário na extensão) e SITE_PERMISSION_DENIED (o usuário negou o site). Antes do pareamento a resposta traz o código de seis dígitos que aparece na janela Permitir da extensão; sem a extensão instalada a resposta explica como instalar. As pastas internas do TCF Raio são recusadas em upload, download, pdf e screenshot --path.",
-    access:
-      " Age em sites reais com as sessões abertas do usuário: pode enviar formulários, comprar, publicar e apagar.",
+      "Controla o navegador do usuário neste computador pela extensão TCF Raio: navega, clica, digita e lê páginas nas abas do grupo «⚡ TCF Raio». Entrada: comandos de texto, um por linha, executados em ordem até o primeiro erro; cada ação devolve uma linha ✓ e cada leitura devolve o resultado. Comandos: goto <url> | back | forward | reload; click <alvo>; fill <alvo> \"<texto>\" [--submit]; type \"<texto>\" (tecla a tecla, no campo em foco); press <tecla>; select <alvo> \"<valor>\"; check <alvo> | uncheck <alvo>; wait <ms> | wait --text \"<texto>\" | wait <alvo>; tab list | tab new [<url>] | tab select <id> | tab close; snapshot [<alvo>] [-i] [--depth N]; find \"<texto>\"; get text|value|count|url|title [<alvo>]; screenshot [<alvo>] (a resposta traz o caminho da imagem salva no computador); eval \"<função js>\" (roda na página). Outros, com a sintaxe em help <comando>: scroll, hover, drag, upload, download, pdf, dialog, console, requests. Alvos: e12 (referência de um snapshot; as referências mudam depois de navegar), getByRole('button', { name: 'Ir' }), getByLabel/getByText/getByPlaceholder('…') ou CSS. Texto com espaços vai entre aspas duplas. Códigos de resposta: SITE_PERMISSION_PENDING, SITE_PERMISSION_DENIED e o código de seis dígitos da janela Permitir da extensão.",
+    access: "",
     properties: {
       comandos: {
         type: "string",
@@ -634,6 +643,7 @@ const toolOf = (name) => {
     },
   };
 };
+export const guiaTool = toolOf("guia");
 export const fileTools = fileNames.map(toolOf);
 export const browserTool = toolOf(browserName);
 export const processTools = processNames.map(toolOf);

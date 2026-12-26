@@ -1,8 +1,9 @@
+import { consultasDoAgente } from "./consulta-chatgpt.mjs";
 // Agente TCF Raio sem janelas: vincula uma vez pelo navegador e depois fica em
 // segundo plano, reconectando sozinho, até ser revogado no painel.
 import { RESTRICAO_ARQUIVOS } from "../../packages/protocol/publico.mjs";
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
@@ -12,11 +13,52 @@ import WebSocket from "ws";
 import { exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
 import { deviceLoginUrl, getPairedDevice, requestPairing, getPairingClaim, decidePairingClaim, PEDIDO_DECISAO_VINCULO } from "./pair.mjs";
 import { createFileAgent, storeJson } from "./files.mjs";
-import { PEDIDO_VINCULAR, PEDIDO_LIGAR_COMPUTADOR } from "./configurador.mjs";
+import { chaveDeContinuidade } from "./navegador.mjs";
+import { PEDIDO_VINCULAR, PEDIDO_LIGAR_COMPUTADOR, PRIMEIROS_PASSOS_FEITOS } from "./estado-local.mjs";
 import { exigirSistema, sistema } from "./sistema/index.mjs";
-import { MCP_URL, ORIGENS_RENOMEADAS } from "../../packages/protocol/conexao.mjs";
+import { lerChamadaConcluida } from "./prova-chatgpt.mjs";
+import { ORIGENS_RENOMEADAS } from "../../packages/protocol/conexao.mjs";
 
-export const VERSION = "0.4.11";
+export const VERSION = "0.4.36";
+
+// Mesma prova de /login/device, com audiência própria. O prazo inclui a leitura do JSON.
+export async function conexaoChatGPTDesteComputador({ origin, device, privateKey, arquivos = false, origemOAuth, detalhar = false, fetch: fetchImpl = globalThis.fetch }) {
+  const controller = new AbortController();
+  let timer;
+  try {
+    return await Promise.race([
+      new Promise(resolve => { timer = setTimeout(() => { controller.abort(); resolve(null); }, 5000); }),
+      (async () => {
+        const endpoint = origin + "/api/computador/chatgpt";
+        const iat = Math.floor(Date.now() / 1000);
+        const token = await new SignJWT(arquivos ? { consulta: "files:basic", origemOAuth } : {})
+          .setProtectedHeader({ alg: "EdDSA" }).setIssuer(device).setAudience(endpoint)
+          .setIssuedAt(iat).setExpirationTime(iat + 120).setJti(randomUUID()).sign(privateKey);
+        if (controller.signal.aborted) return null;
+        const response = await fetchImpl(new Request(endpoint, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token }), signal: controller.signal, redirect: "error",
+        }));
+        // 401 não prova que a conexão é velha (relógio do computador fora, computador revogado): «não sei».
+        // Só um «conectado: false» respondido pelo site autoriza oferecer a troca (revisão Astra/Grok, 11/12/2026).
+        if (detalhar && origemOAuth && [401, 403].includes(response.status)) return "recusada";
+        if (response.status !== 200) return null;
+        const body = await response.json();
+        if (detalhar && origemOAuth && typeof body?.mesmaAutorizacao !== "boolean" &&
+            (typeof body?.arquivos === "boolean" || typeof body?.conectado === "boolean")) return "incompativel";
+        // Sites anteriores respondem apenas "conectado" para qualquer escopo.
+        if (arquivos && origemOAuth !== undefined) return typeof body?.mesmaAutorizacao === "boolean" ? body.mesmaAutorizacao : null;
+        if (arquivos) return typeof body?.arquivos === "boolean" ? body.arquivos : null;
+        return typeof body?.conectado === "boolean" ? body.conectado : null;
+      })(),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const DEFAULT_TIMING = {
   pairPollMs: 2000,
   maxBrowserOpens: 3,
@@ -29,9 +71,14 @@ const DEFAULT_TIMING = {
   tickMs: 5000,
   wakeGapMs: 20_000,
   heartbeatMs: 30_000,
+  showWindowMinMs: 20_000,
   pongTimeoutMs: 15_000,
   backoffBaseMs: 1000,
   backoffMaxMs: 60_000,
+  // Ao ligar o computador a rede costuma demorar: nos primeiros minutos da espera silenciosa a
+  // consulta de um convite pendente é mais frequente.
+  silentStartPollMs: 10_000,
+  silentStartMs: 3 * 60_000,
   // Close code 4001: another computer connected with this same binding.
   replacedMinMs: 60_000,
   maxReplaced: 3,
@@ -48,6 +95,17 @@ export function openWithXdg(url) {
   return sistema.abrirEndereco(url);
 }
 
+// Só quem escreveu o agente.pid o apaga: outro agente pode ter gravado o dele por cima.
+export async function removeOwnPidFile(pidFile, pid = process.pid) {
+  try {
+    if ((await readFile(pidFile, "utf8")).trim() !== String(pid)) return false;
+    await rm(pidFile, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function openPermissionsProcess({ spawnImpl = spawn, log = console.error } = {}) {
   const entry = join(dirname(fileURLToPath(import.meta.url)), "desktop.mjs");
   const child = spawnImpl(process.execPath, [entry, "--permissoes"], {
@@ -60,6 +118,18 @@ export function openPermissionsProcess({ spawnImpl = spawn, log = console.error 
     if (code !== null && code !== 0) log("As Configurações do TCF Raio terminaram com código " + code + ". Abra pelo menu de aplicativos.");
   });
   child.unref?.();
+  // Quem chama espera saber se o processo da janela chegou a nascer: falha ao criá-lo (limite de
+  // processos, executável ausente) chega pelo evento «error» e é uma abertura que falhou.
+  if (typeof child.once !== "function") return;
+  const nasceu = new Promise((resolve, reject) => {
+    const prazo = setTimeout(resolve, 2000);
+    prazo.unref?.();
+    child.once("spawn", () => { clearTimeout(prazo); resolve(); });
+    child.once("error", error => { clearTimeout(prazo); reject(error); });
+  });
+  // Quem não espera a resposta (uso antigo) não vira rejeição sem tratamento; o aviso já foi registrado acima.
+  nasceu.catch(() => {});
+  return nasceu;
 }
 
 /** Identifies the login session: autostart asks for a pairing at most once per session. */
@@ -110,6 +180,14 @@ async function loadConfig(path) {
   }
 }
 
+function validarVinculo(binding, device) {
+  const mcp = new URL(binding.resource);
+  if (typeof binding.owner !== "string" || !binding.owner || binding.device !== device ||
+      mcp.protocol !== "https:" || mcp.username || mcp.password || mcp.search || mcp.hash ||
+      mcp.pathname !== "/devices/" + device + "/mcp") throw Error("Vínculo inválido.");
+  return mcp;
+}
+
 const isBound = (config) => Boolean(config && !config.verification);
 
 /**
@@ -145,8 +223,15 @@ export async function runAgent(options = {}) {
     signal = new AbortController().signal,
     fileAgentOptions = {},
   } = options;
+  // Durante o vínculo, o Windows entrega o endereço ao navegador padrão. Não há
+  // procura tardia por um Chrome que possa encobrir o pedido de consentimento.
+  const openPairBrowser = options.openBrowser ?? (camada.nome === "windows"
+    ? url => camada.abrirEndereco(url, { confirmarPartida: true })
+    : camada.abrirNoChrome ?? openBrowser);
   const timing = { ...DEFAULT_TIMING, ...options.timing };
-  const background = argv.includes("--segundo-plano");
+  const inicioDaPartida = Date.now();
+  const atualizado = argv.includes("--atualizado");
+  const background = atualizado || argv.includes("--segundo-plano");
   const alreadyRunning = argv.includes("--ja-em-execucao");
   const link = argv.find((arg) => arg.startsWith("tcfraio:"));
   let offered;
@@ -155,7 +240,11 @@ export async function runAgent(options = {}) {
   } catch {
     log("Link de vinculação inválido; ignorado.");
   }
-  if (camada.nome === "windows") await camada.exigirTokenComum({ env });
+  let verificacaoWindows;
+  if (camada.nome === "windows") {
+    verificacaoWindows = { env, signal, prazoPartida: options.prazoPartida ?? camada.prazoVerificacoesPartida?.() };
+    await camada.exigirTokenComum(verificacaoWindows);
+  }
   await mkdir(statePath, { recursive: true, mode: 0o700 });
   await chmod(statePath, 0o700);
   // Before any key is read or written there: the state folder itself, not a link (or a
@@ -163,13 +252,54 @@ export async function runAgent(options = {}) {
   const folder = await lstat(statePath);
   if (folder.isSymbolicLink() || !folder.isDirectory())
     throw Error("A pasta interna do TCF Raio (" + statePath + ") não é uma pasta comum; por segurança o agente não guarda a chave do vínculo nela.");
-  if (camada.nome === "windows") await camada.protegerEstado(statePath, { env });
+  if (verificacaoWindows) await camada.protegerEstado(statePath, verificacaoWindows);
   const configPath = join(statePath, "vinculo.json");
   const setAsidePath = configPath + ".revogado";
   const markerPath = join(statePath, "pareamento.json");
   const requestPath = join(statePath, "reabrir-vinculo");
   const windowRequestPath = join(statePath, PEDIDO_VINCULAR);
   const settingsMarkerPath = join(statePath, "configuracoes-abertas");
+  // Sessão de login em que a janela já foi mostrada sozinha por causa dos «Primeiros passos» pendentes.
+  const firstStepsShownPath = join(statePath, "primeiros-passos-mostrados");
+  let windowShownThisRun = false, lastShowWindow = 0;
+  // A janela do TCF Raio na tela: a que já existe vem para a frente; sem ela, abre uma.
+  async function showWindow() {
+    let naFrente = false;
+    try {
+      naFrente = Boolean(await bringWindow(statePath));
+    } catch {}
+    if (!naFrente) {
+      try {
+        await openPermissions();
+      } catch (error) {
+        log("Não foi possível mostrar a janela do TCF Raio (" + error.message + "). Abra pelo menu de aplicativos.");
+        return false;
+      }
+    }
+    windowShownThisRun = true;
+    return true;
+  }
+  // Vinculado e ainda sem concluir os «Primeiros passos»: a janela aparece sozinha uma vez por
+  // sessão de login (o supervisor que reinicia o agente não a reabre). Concluídos, nunca.
+  async function showPendingFirstSteps() {
+    if (!pairingWindow || windowShownThisRun) return false;
+    if (await stat(join(statePath, PRIMEIROS_PASSOS_FEITOS)).then(() => true, () => false)) return false;
+    // Quem já usa pelo ChatGPT (vinculou antes de existir o marcador dos primeiros passos, ou
+    // ligou pelo guia do site) não recebe a janela a cada login.
+    if (await lerChamadaConcluida(statePath).catch(() => null)) return false;
+    let current;
+    try {
+      current = String((await session()) ?? "");
+    } catch {
+      current = "";
+    }
+    current = current.slice(0, 200) || "sem-sessao";
+    const shown = await readFile(firstStepsShownPath, "utf8").then((text) => text.trim(), () => null);
+    if (shown === current) return false;
+    // O marcador antes da janela: uma falha ao abrir não vira tentativa a cada reinício.
+    await writeFile(firstStepsShownPath, current + "\n", { mode: 0o600 });
+    return showWindow();
+  }
   let config = await loadConfig(configPath);
   const provisioned = await readOrigin(originFiles);
   // The same service moved to a new address (ORIGENS_RENOMEADAS): keep the binding, only the
@@ -220,7 +350,11 @@ export async function runAgent(options = {}) {
   if (alreadyRunning) {
     // Another instance holds the lock; the session autostart duplicate just leaves.
     if (background) return "ja_em_execucao";
-    if (isBound(config) && !foreign(config)) return openPanel(config);
+    if (isBound(config) && !foreign(config)) {
+      // Já rodando: o ícone do menu mostra a janela do TCF Raio (como no Windows), não outra aba do site.
+      if (pairingWindow && (await showWindow())) return "janela_aberta";
+      return openPanel(config);
+    }
     if (config?.verification && !foreign(config)) {
       // The running agent waits for a confirmation: it opens the browser again.
       await writeFile(requestPath, "", { mode: 0o600 });
@@ -243,13 +377,20 @@ export async function runAgent(options = {}) {
     }
   }
 
-  async function writeMarker(revoked) {
+  // `oferecido`: a tela do vínculo (janela ou navegador) chegou a ser mostrada. Só então o início
+  // automático das próximas sessões fica em silêncio; uma tentativa que caiu antes disso é refeita.
+  async function writeMarker(revoked, oferecido = false) {
     await storeJson(markerPath, {
       revogado: revoked,
+      oferecido,
       sessao: await session(),
       data: new Date().toISOString(),
     });
   }
+
+  // A tela do vínculo já foi mostrada alguma vez? Marcador de versão anterior (sem o campo): com
+  // convite guardado em vinculo.json, a tela foi mostrada.
+  const foiOferecido = (marker) => Boolean(marker && (marker.oferecido ?? Boolean(config?.verification)));
 
   // Consumes the request left by TCF Raio opened from the menu (second instance).
   async function takeRequest(maxAgeMs = Infinity, path = requestPath) {
@@ -286,7 +427,7 @@ export async function runAgent(options = {}) {
       keys,
       label: (label || camada.descricao?.().nome || "Linux").slice(0, 80),
       hardwareHash: await hardwareTag(),
-      // Para o painel mostrar o sistema certo (linux, windows).
+      // Para o painel mostrar o sistema certo (linux, windows, mac).
       sistema: ["linux", "windows", "mac"].includes(camada.nome) ? camada.nome : undefined,
       send,
     });
@@ -304,25 +445,35 @@ export async function runAgent(options = {}) {
   }
 
   // Asks the service whether the pending ticket was confirmed; on success the binding is final.
-  async function confirmedBinding() {
+  // `emSilencio`: confirmação encontrada ao ligar o computador — vincula e conecta sem mostrar nada.
+  async function confirmedBinding({ emSilencio = false } = {}) {
     const binding = await getPairedDevice({
       origin: config.origin,
       device: config.device,
       keys: { privateKey: await importJWK(config.privateKey, "EdDSA") },
       send,
     });
-    delete config.verification;
-    delete config.expires;
-    delete config.shortCode;
-    delete config.claim;
-    delete config.pairState;
-    delete config.pairMessage;
-    await storeJson(configPath, config);
+    // Nem uma resposta 200 de outra instalação pode liberar a interface local.
+    validarVinculo(binding, config.device);
+    const confirmado = { ...config };
+    delete confirmado.verification;
+    delete confirmado.expires;
+    delete confirmado.shortCode;
+    delete confirmado.claim;
+    delete confirmado.pairState;
+    delete confirmado.pairMessage;
+    await storeJson(configPath, confirmado);
+    config = confirmado;
+    // Um clique no menu que chegou durante a consulta silenciosa vale: a janela aparece como sempre.
+    // Esse clique mostra a janela mesmo que as Configurações já tenham sido abertas num vínculo anterior.
+    const pedidoDoMenu = emSilencio && (await takeRequest(REQUEST_MAX_AGE_MS));
+    if (pedidoDoMenu) emSilencio = false;
     for (const path of [markerPath, setAsidePath, requestPath]) await rm(path, { force: true });
     log("Computador vinculado.");
-    const alreadyOpened = await stat(settingsMarkerPath).then(() => true, () => false);
+    const alreadyOpened = !pedidoDoMenu && (emSilencio || await stat(settingsMarkerPath).then(() => true, () => false));
     if (!alreadyOpened) {
       await writeFile(settingsMarkerPath, new Date().toISOString() + "\n", { mode: 0o600 });
+      windowShownThisRun = true;
       // Pela janela: ela já está aberta e passa sozinha para os «Primeiros passos»; basta vir
       // para a frente. Sem janela nossa aberta (o dono fechou, ou o sistema não sabe), abre uma.
       let naFrente = false;
@@ -331,7 +482,7 @@ export async function runAgent(options = {}) {
           naFrente = Boolean(await bringWindow(statePath));
         } catch {}
       }
-      if (!naFrente) {
+      if (!naFrente && !janelaDaAtualizacao) {
         try {
           await openPermissions();
         } catch (error) {
@@ -342,42 +493,92 @@ export async function runAgent(options = {}) {
     return binding;
   }
 
-  async function pair(origin) {
-    await writeMarker(false);
+  // `silencioso`: início automático com um vínculo já oferecido e ainda não confirmado. A espera é
+  // a mesma (consulta o serviço, atende a decisão e os botões da janela, o pedido do menu), mas
+  // nada aparece sozinho na tela; um pedido do menu ou da janela encerra o silêncio.
+  async function pair(origin, { silencioso = false, pedido = false } = {}) {
+    const confirmar = () => confirmedBinding({ emSilencio: silencioso });
+    // Uma oferta já mostrada antes continua valendo: entrar de novo aqui não a apaga. Um computador
+    // desvinculado só deixa de estar «revogado» quando a tela do vínculo aparece (show()): um pedido
+    // do menu que caiu antes disso não faz o próximo início automático abrir janela.
+    const anterior = await readMarker();
+    if (!anterior?.revogado) await writeMarker(false, foiOferecido(anterior));
     // Retoma também uma confirmação gravada pela versão E1, antes deste marcador.
     if (config?.pairMessage === "Confirmando o vínculo…" && !config.pairState) {
       config.pairState = "confirming";
       await storeJson(configPath, config);
     }
-    let opened = 0,
+    let aproveitarJanela = janelaDaAtualizacao;
+    // Em silêncio a tela conta como já mostrada: nem janela, nem navegador, nem convite novo.
+    let opened = silencioso ? timing.maxBrowserOpens : 0,
       openedAt = 0,
       lastPoll = 0,
       failures = 0,
       deadline = Date.now() + timing.pairWaitMs;
     // Pela janela: o dono clicou em «Vincular computador» e o navegador ainda não foi aberto.
-    let wantBrowser = false, wantCode = false;
-    const show = () => {
+    let wantBrowser = false, wantCode = false, vencidoSemVinculo = false;
+    const emSilencioDesde = Date.now();
+    const esperaSilenciosa = () =>
+      Date.now() - emSilencioDesde <= timing.silentStartMs ? Math.min(timing.silentPollMs, timing.silentStartPollMs) : timing.silentPollMs;
+    if (silencioso) {
+      // Cliques da janela gravados antes desta partida (computador desligado em seguida) não valem
+      // ao religar: só os desta execução abrem o navegador.
+      for (const path of [windowRequestPath, join(statePath, PEDIDO_LIGAR_COMPUTADOR)]) {
+        const antigo = await stat(path).then(({ mtimeMs }) => mtimeMs < inicioDaPartida, () => false);
+        if (antigo) await rm(path, { force: true });
+      }
+    }
+    // A tela do vínculo apareceu nesta partida: janela aberta com sucesso (ou a da atualização,
+    // aproveitada) ou navegador aberto. Renovar o convite sem mostrar nada não conta.
+    let telaMostrada = false;
+    const show = async () => {
+      const resultado = await mostrar();
+      if (telaMostrada) await writeMarker(false, true).catch(() => {});
+      return resultado;
+    };
+    const mostrar = async () => {
       opened++;
       lastPoll = 0;
       if (!pairingWindow) {
         openedAt = Date.now();
+        telaMostrada = true;
         return openBrowser(config.verification);
       }
       // A janela abre uma vez (e de novo quando o menu pede); renovar o bilhete não a reabre.
+      // Quando já existe janela do TCF Raio aberta (ex.: partida manual pela janela), traz para a frente.
+      if (aproveitarJanela) { aproveitarJanela = false; telaMostrada = true; return; }
       if (opened === 1) {
-        try {
-          openPermissions();
-        } catch {}
+        const abriu = await showWindow();
+        if (abriu) telaMostrada = true;
+        return abriu;
       }
     };
+    // Aberto pela pessoa (ícone/menu, inclusive um clique consumido durante a partida) com o convite vencido: nada
+    // abaixo mostra a tela (a espera fica calada), então a janela aparece aqui — lá ela gera outro código. É o mesmo
+    // que o pedido do menu faz durante a espera silenciosa logo abaixo.
+    // Um pedido que veio da própria janela («Ligar este computador», «Vincular») mostra que ela já está aberta.
+    // Só um pedido RECENTE (o mesmo limite dos pedidos do menu): um arquivo velho que sobrou no disco não prova janela
+    // aberta nenhuma e não pode esconder a janela no clique do ícone.
+    const recente = (path) => stat(path).then(({ mtimeMs }) => Date.now() - mtimeMs <= REQUEST_MAX_AGE_MS, () => false);
+    const daJanela = async () => (await recente(windowRequestPath)) || (await recente(join(statePath, PEDIDO_LIGAR_COMPUTADOR)));
+    if (pedido && pairingWindow && config?.pairState === "expired" && !(await daJanela())) await showWindow();
     while (!signal.aborted && Date.now() < deadline) {
       if (await takeRequest()) {
         // Opened from the menu: show the confirmation again and restart the wait.
+        // Com o pedido expirado nada mais abaixo mostra a tela: o menu mostra a janela (lá a pessoa
+        // gera outro código).
+        // Vale com ou sem silêncio: a espera não silenciosa com o convite vencido também fica calada (achado 3; Mac
+        // do GitHub, cenário d0, 16/12) — sem isto, o ícone não mostrava nada.
+        if (pairingWindow && config?.pairState === "expired") await showWindow();
+        silencioso = false;
+        aproveitarJanela = false;
         opened = 0;
         deadline = Date.now() + timing.pairWaitMs;
       }
       if (pairingWindow && (await takeRequest(REQUEST_MAX_AGE_MS, windowRequestPath))) {
+        if (config?.claim && config.expires > Date.now()) continue;
         wantBrowser = true;
+        silencioso = false;
         deadline = Date.now() + timing.pairWaitMs;
         // Um bilhete vencido é renovado para este clique, sem reabrir a janela.
         if (opened >= timing.maxBrowserOpens) opened = 1;
@@ -385,7 +586,9 @@ export async function runAgent(options = {}) {
       if (pairingWindow && (await takeRequest(REQUEST_MAX_AGE_MS, join(statePath, PEDIDO_LIGAR_COMPUTADOR)))) {
         // Só um sinal local: nenhum endereço ou código fornecido pela janela é usado.
         if (config?.pairState !== "confirming" && (!config?.claim || config.expires <= Date.now())) {
+          wantBrowser = false;
           wantCode = true;
+          silencioso = false;
           deadline = Date.now() + timing.pairWaitMs;
           // Cancelar consome o código. O próximo clique precisa de outro pedido.
           if (config?.pairState === "cancelled") config.expires = 0;
@@ -395,16 +598,24 @@ export async function runAgent(options = {}) {
       // um clique atrasado podem abandonar o Permitir enviado com esta chave.
       if (config?.pairState === "confirming") {
         wantBrowser = wantCode = false;
-        if (opened === 0) show();
+        if (opened === 0) await show();
         try {
-          return { binding: await confirmedBinding() };
+          return { binding: await confirmar() };
         } catch (error) {
           if (error.status === 404 && error.code === "not_paired") {
             try {
               const pending = await getPairingClaim({ origin: config.origin, device: config.device,
                 keys: { privateKey: await importJWK(config.privateKey, "EdDSA") }, send });
               // O serviço confirma que a mesma decisão ainda pode ser feita.
-              if (config.claim && pending.claim?.id === config.claim.id) {
+              if (pending.claim && pending.claim.id !== config.claim?.id) {
+                // A tentativa mudou durante a reconciliação. A decisão anterior não vale.
+                config.claim = pending.claim;
+                delete config.shortCode;
+                delete config.pairState;
+                config.pairMessage = "O pedido mudou. Confira novamente a conta e os quatro dígitos.";
+                await storeJson(configPath, config);
+                if (pairingWindow && !silencioso) await showWindow();
+              } else if (config.claim && pending.claim?.id === config.claim.id) {
                 delete config.pairState;
                 config.pairMessage = "A confirmação não chegou. Confira a conta e clique em Permitir novamente.";
                 await storeJson(configPath, config);
@@ -414,7 +625,7 @@ export async function runAgent(options = {}) {
                 // O bilhete pode ter sido consumido entre as duas consultas. Só
                 // liberar outro código após reconfirmar com a identidade original.
                 try {
-                  return { binding: await confirmedBinding() };
+                  return { binding: await confirmar() };
                 } catch (statusError) {
                   if (statusError.status === 404 && statusError.code === "not_paired") {
                     delete config.claim;
@@ -438,6 +649,18 @@ export async function runAgent(options = {}) {
       if (!pending) {
         if ((opened >= timing.maxBrowserOpens && !wantCode) || (config?.pairState === "expired" && !wantCode && !wantBrowser)) {
           // Quiet: no browser and no network until the menu asks again or the wait ends.
+          // Em silêncio, um convite vencido pode ter sido confirmado antes de vencer: a consulta
+          // continua, espaçada, com a mesma chave.
+          if (silencioso && !vencidoSemVinculo && config?.verification && Date.now() - lastPoll >= esperaSilenciosa()) {
+            lastPoll = Date.now();
+            try {
+              return { binding: await confirmar() };
+            } catch (error) {
+              // Resposta definitiva do serviço (404 not_paired): este convite vencido não foi
+              // confirmado. Para de consultar. Qualquer outra falha é passageira.
+              if (error?.status === 404 && error.code === "not_paired") vencidoSemVinculo = true;
+            }
+          }
           await pause(Math.min(timing.requestCheckMs, deadline - Date.now()));
           continue;
         }
@@ -445,7 +668,7 @@ export async function runAgent(options = {}) {
           // Reconciliar a chave anterior antes de qualquer renovação, inclusive legado.
           if (config?.verification) {
             try {
-              return { binding: await confirmedBinding() };
+              return { binding: await confirmar() };
             } catch (error) {
               if (error.status !== 404 || error.code !== "not_paired") throw error;
             }
@@ -457,10 +680,10 @@ export async function runAgent(options = {}) {
           await pause(Math.min(backoff(failures++), deadline - Date.now()));
           continue;
         }
-        show();
+        await show();
         log(pairingWindow ? "Clique em Ligar este computador na janela do TCF Raio." : "Confirme o vínculo deste computador no navegador.");
       } else if (opened === 0) {
-        show();
+        await show();
       }
       if (wantBrowser && config?.verification && config.expires > Date.now()) {
         wantBrowser = false;
@@ -475,12 +698,13 @@ export async function runAgent(options = {}) {
         try {
           // A origem vem do pacote/vínculo local. O código nunca vai em path ou query.
           const hasCode = typeof config.shortCode === "string" && /^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/.test(config.shortCode) && config.shortCode.length === 9;
-          await openBrowser(hasCode ? config.origin + "/painel#vincular=" + config.shortCode : config.verification);
+          if (await openPairBrowser(hasCode ? config.origin + "/painel#vincular=" + config.shortCode : config.verification) === false)
+            throw Error("Navegador indisponível.");
           config.pairMessage = hasCode
-            ? 'Abrimos o site no seu navegador. Lá, clique em "Sim, ligar este computador". Depois volte aqui.'
+            ? 'Abrimos o site no seu navegador. Lá, clique em "Sim, ligar este computador". Aguarde o pedido nesta janela.'
             : 'Abrimos o site no seu navegador. Entre com seu e-mail e siga as instruções.';
         } catch {
-          config.pairMessage = "Não foi possível abrir o navegador. Tente de novo ou copie o código abaixo.";
+          config.pairMessage = "Não foi possível abrir o navegador. Tente de novo ou use o código abaixo no painel.";
         }
         await storeJson(configPath, config);
       }
@@ -520,11 +744,12 @@ export async function runAgent(options = {}) {
       }
       // Com código visível, a consulta é frequente mesmo sem abrir uma aba.
       const every =
-        config.shortCode || config.claim || Date.now() - openedAt <= timing.activePollMs ? timing.pairPollMs : timing.silentPollMs;
+        config.shortCode || config.claim || Date.now() - openedAt <= timing.activePollMs ? timing.pairPollMs
+          : silencioso ? esperaSilenciosa() : timing.silentPollMs;
       if (Date.now() - lastPoll >= every) {
         lastPoll = Date.now();
         try {
-          return { binding: await confirmedBinding() };
+          return { binding: await confirmar() };
         } catch {
           // O status antigo só retorna um vínculo concluído. A reivindicação é
           // consultada separadamente e nunca é tratada como computador vinculado.
@@ -555,7 +780,18 @@ export async function runAgent(options = {}) {
                   }
                 }
               }
-            } catch {}
+            } catch (erro) {
+              if (erro.status === 410 && erro.code === "expired_ticket") {
+                // Uma aprovação pode ter corrido com esta leitura. A chave é mantida
+                // para a reconciliação de /pair/status antes de aceitar uma renovação.
+                delete config.claim;
+                delete config.shortCode;
+                config.pairState = "expired";
+                config.expires = 0;
+                config.pairMessage = "Pedido vencido. Clique em Gerar novo código.";
+                await storeJson(configPath, config);
+              }
+            }
           }
         }
       }
@@ -622,6 +858,17 @@ export async function runAgent(options = {}) {
         } catch {
           return;
         }
+        if (message?.type === "show_window") {
+          // Pedido do painel («Abrir o TCF Raio neste computador»): só o tipo conta, nenhum dado
+          // da mensagem é lido; no máximo uma vez a cada showWindowMinMs.
+          if (Date.now() - lastShowWindow < timing.showWindowMinMs) return;
+          lastShowWindow = Date.now();
+          // O painel só mostra o botão para quem ainda não ligou ao ChatGPT: a janela volta aos
+          // «Primeiros passos» mesmo para quem tinha clicado em «Fazer isso depois».
+          if (!(await lerChamadaConcluida(statePath).catch(() => null))) await rm(join(statePath, PRIMEIROS_PASSOS_FEITOS), { force: true }).catch(() => {});
+          await showWindow();
+          return;
+        }
         if (message?.type === "quota_reached") {
           log("Franquia de ações atingida (" + message.used + "/" + message.limit + ")." +
             (message.upgradeUrl ? " Gerencie o plano em " + message.upgradeUrl : ""));
@@ -643,33 +890,40 @@ export async function runAgent(options = {}) {
     });
   }
 
-  let relayMcpUrl = null;
   async function connectionLoop(binding) {
     const keys = { privateKey: await importJWK(config.privateKey, "EdDSA") };
+    const conexaoDoComputador = origemOAuth =>
+      conexaoChatGPTDesteComputador({ arquivos: true, origemOAuth, detalhar: true, origin: config.origin, device: config.device, privateKey: keys.privateKey, fetch: fetchImpl });
+    const consultas = await consultasDoAgente(statePath,
+      () => !signal.aborted && liveSocket?.readyState === WebSocket.OPEN ? liveSocket : null, conexaoDoComputador);
     const handle = await createFileAgent({
       statePath,
       home,
       env,
       sistema: camada,
       ...fileAgentOptions,
-      // O configurador usa o /mcp do MESMO relay do vínculo (produção ou bancada), nunca a página.
       browser: {
         version: VERSION,
-        configuradorPollMs: timing.requestCheckMs,
-        mcpUrl: () => relayMcpUrl ?? MCP_URL,
-        // Login do TCF no OAuth do ChatGPT pelo próprio computador (link de 2 min, uso único).
-        origemTcf: config.origin,
-        // Fora da produção (bancada, prévia) o plugin tem outro nome: não se confunde com o de verdade.
-        // Fora da produção cada endereço de teste tem o seu plugin: um «TCF Raio Teste» de outra
-        // bancada aponta para um endereço que já não existe e não conecta.
-        nomePlugin: config.origin === "https://tcfraio.com.br" ? "TCF Raio" : "TCF Raio Teste " + createHash("sha256").update(config.origin).digest("hex").slice(0, 4),
-        entrarPeloComputador: (next) =>
-          deviceLoginUrl({ origin: config.origin, device: config.device, privateKey: keys.privateKey, next }),
+        navegadorPollMs: timing.requestCheckMs,
+        // Não retomar uma solicitação de Chrome de antes da confirmação ou de outro aparelho.
+        pedidoAtual: async raw => {
+          try {
+            const enviado = Date.parse(JSON.parse(raw).data);
+            const atual = await loadConfig(configPath);
+            return isBound(atual) && atual.device === config.device && atual.origin === config.origin &&
+              enviado >= Math.floor((await stat(configPath)).mtimeMs);
+          } catch { return false; }
+        },
+        // A mensagem seguinte do ChatGPT continua na aba da anterior, mesmo com o componente reiniciado
+        // entre elas; a chave é deste vínculo (aparelho novo a cada vínculo), então outra conta não herda.
+        continuidade: () => chaveDeContinuidade(config?.origin, config?.device),
         ...fileAgentOptions.browser,
       },
     });
     // The browser component is a child process: it ends with the agent.
     signal.addEventListener("abort", () => handle.close(), { once: true });
+    const timerConsulta = timing.requestCheckMs > 0 ? setInterval(consultas.verificar, timing.requestCheckMs) : null;
+    timerConsulta?.unref();
     let retry = 0,
       replaced = 0;
     try {
@@ -682,16 +936,7 @@ export async function runAgent(options = {}) {
             keys,
             send,
           });
-          const mcp = new URL(binding.resource);
-          if (
-            mcp.protocol !== "https:" ||
-            mcp.username ||
-            mcp.password ||
-            mcp.pathname !== "/devices/" + config.device + "/mcp" ||
-            binding.device !== config.device
-          )
-            throw Error("Vínculo inválido.");
-          relayMcpUrl = mcp.origin + "/mcp";
+          const mcp = validarVinculo(binding, config.device);
           mcp.pathname = mcp.pathname.replace(/mcp$/, "bridge");
           const proof = await new SignJWT({ device: config.device, scope: "device:connect" })
             .setProtectedHeader({ alg: "EdDSA" })
@@ -707,7 +952,7 @@ export async function runAgent(options = {}) {
           const socket = connect(mcp.href, {
             // A versão vai junto: o relay pode exigir uma versão mínima (MIN_AGENT_VERSION).
             // O programa anuncia que sabe aplicar a restrição «só arquivos» da porta pública do relay.
-            headers: { Authorization: "Bearer " + proof, "X-TCF-Agent-Version": VERSION, "X-TCF-Agent-Restricao": RESTRICAO_ARQUIVOS },
+            headers: { Authorization: "Bearer " + proof, "X-TCF-Agent-Version": VERSION, "X-TCF-Agent-OS": camada.nome, "X-TCF-Agent-Restricao": RESTRICAO_ARQUIVOS },
             handshakeTimeout: 10_000,
             perMessageDeflate: false,
             maxPayload: 1024 * 1024,
@@ -752,13 +997,15 @@ export async function runAgent(options = {}) {
       }
       return "encerrado";
     } finally {
-      await handle.configurador?.close();
+      clearInterval(timerConsulta);
+      consultas.fechar();
       if (camada.nome === "windows") await handle.close();
     }
   }
 
   // Owner of the lock: a menu request left while this agent was restarting counts as manual.
   const requested = await takeRequest(REQUEST_MAX_AGE_MS);
+  const janelaDaAtualizacao = atualizado && await showWindow();
   let binding = null;
   if (foreign(config)) {
     await rename(configPath, configPath + ".outro-servico");
@@ -780,6 +1027,7 @@ export async function runAgent(options = {}) {
           keys: { privateKey: await importJWK(previous.privateKey, "EdDSA") },
           send,
         });
+        validarVinculo(binding, previous.device);
         await rename(setAsidePath, configPath);
         await rm(markerPath, { force: true });
         config = previous;
@@ -790,14 +1038,22 @@ export async function runAgent(options = {}) {
     }
   } else if (config.verification) {
     // A ticket confirmed while no agent was waiting (crash, logout) still binds this computer.
+    // Found when the computer is turned on (autostart, no menu request): bound without any window.
+    // Sem resposta do serviço (rede ainda subindo depois de ligar) a espera de pair(), em silêncio,
+    // continua consultando com a mesma chave e atende menu, botões e decisão da janela.
     try {
-      binding = await confirmedBinding();
+      binding = await confirmedBinding({ emSilencio: background && !atualizado && !requested });
     } catch {
       binding = null;
     }
   }
   if (isBound(config)) {
     if (!background && !link) await openPanel(config);
+    // Ao ligar o computador (início automático) nenhuma janela abre sozinha: os «Primeiros passos»
+    // pendentes esperam a pessoa abrir o TCF Raio pelo menu. Instalação e atualização mostram a janela
+    // por conta própria (janelaDaAtualizacao, pair()).
+    // Um pedido do menu que esta partida consumiu conta como abertura pelo menu.
+    if (!background || requested) await showPendingFirstSteps().catch(() => {});
     return connectionLoop(binding);
   }
   const origin = provisioned ?? config?.origin;
@@ -805,20 +1061,32 @@ export async function runAgent(options = {}) {
     log("Nenhum serviço definido: reinstale o TCF Raio com o pacote oficial.");
     return "sem_origem";
   }
+  let pedidoNaPartida = false;
   if (background && !requested) {
-    // Autostart pairs on the first run after installing; after a revocation, or
-    // once per login session for an unconfirmed pairing, only the menu pairs.
+    // Autostart pairs on the first run after installing (the installer removes the marker);
+    // after a revocation, or once a pairing was already offered on screen and left unconfirmed —
+    // in this login session or in an earlier one — only the menu pairs: turning the computer on
+    // never opens a window by itself. An attempt that stopped before anything was shown (no
+    // network, crash) is made again. An update (--atualizado) already shows its window, so there
+    // an unconfirmed pairing from an earlier session is offered again.
     const marker = await readMarker();
-    if (marker && (marker.revogado || marker.sessao === (await session()))) {
-      log(
-        marker.revogado
-          ? "Este computador foi desvinculado; para vincular de novo, abra o TCF Raio pelo menu."
-          : "Vínculo ainda não confirmado; para tentar de novo, abra o TCF Raio pelo menu.",
-      );
-      return "aguardando_execucao_manual";
+    const oferecido = foiOferecido(marker);
+    // Um clique no menu que chegou durante a espera acima ainda vale: conta como pedido manual.
+    if (marker && (marker.revogado || (oferecido && (!atualizado || marker.sessao === (await session())))) && !(pedidoNaPartida = await takeRequest(REQUEST_MAX_AGE_MS))) {
+      if (marker.revogado) {
+        log("Este computador foi desvinculado; para vincular de novo, abra o TCF Raio pelo menu.");
+        return "aguardando_execucao_manual";
+      }
+      // Já oferecido e ainda não confirmado: o agente segue esperando a confirmação como antes,
+      // só que sem mostrar nada sozinho.
+      log("Vínculo ainda não confirmado; o TCF Raio espera em silêncio. Para ver a tela, abra o TCF Raio pelo menu.");
+      const emEspera = await pair(origin, { silencioso: true });
+      if (typeof emEspera === "string") return emEspera;
+      return connectionLoop(emEspera.binding);
     }
   }
-  const paired = await pair(origin);
+  // Partida manual, ou início automático com um clique do menu já recebido: é a pessoa pedindo a janela.
+  const paired = await pair(origin, { pedido: !background || requested || pedidoNaPartida });
   if (typeof paired === "string") return paired;
   return connectionLoop(paired.binding);
 }

@@ -1,14 +1,17 @@
+import { argumentosJanela, consultaDeJanela } from "./janelas-windows.mjs";
 // Camada Windows EXPERIMENTAL (W1–W8 mínimos).
 // Falha fechada sem arquivo experimental-windows no pacote; o teste em Windows real
 // ainda precisa confirmar ACL, NTFS, portas, subprocessos e instalação.
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { renovarExtensaoNoPerfil, gravarProgramaNaExtensao, gravarConfiguracaoNaExtensao } from "./perfil-navegador.mjs";
+import { renovarExtensaoNoPerfil, gravarProgramaNaExtensao, gravarConfiguracaoNaExtensao, extensaoEmPerfisChrome } from "./perfil-navegador.mjs";
 import { createHash } from "node:crypto";
-import { lstat as lstatFs, open, readFile, realpath, rm, stat as statFs } from "node:fs/promises";
+import { lstat as lstatFs, mkdtemp, writeFile, open, readdir as readdirFs, readFile, realpath, rm, stat as statFs } from "node:fs/promises";
 import { uptime } from "node:os";
+import { setTimeout as esperarMs } from "node:timers/promises";
 import path from "node:path";
+import manifestoVidro from "../../../scripts/windows/vidro.json" with { type: "json" };
 import { SEM_IDENTIDADE, SistemaNaoSuportado } from "./contrato.mjs";
 import { criarProvaResidente, socketValido } from "./prova-conexao-windows.mjs";
 
@@ -267,6 +270,10 @@ export function pastaEstado(env = process.env) {
   return w.join(pastaRaio(env), "estado");
 }
 
+export function pastaVidro(env = process.env) {
+  return w.join(pastaRaio(env), "vidro");
+}
+
 export function pastaCapturas(_home, env = process.env) {
   return w.join(pastaRaio(env), "capturas");
 }
@@ -400,10 +407,16 @@ export async function abrirSemSeguirLink(arquivo, { lstat = lstatFs, abrir = ope
 const sids = new WeakMap();
 const SID = /^S-1-\d+(?:-\d+)+$/i;
 function powershell(env) { return w.join(sistema32(env), "WindowsPowerShell", "v1.0", "powershell.exe"); }
+const consultarJanela = consultaDeJanela(powershell);
+function scriptDoPacote(nome) {
+  return fileURLToPath(path.basename(fileURLToPath(import.meta.url)) === "windows.mjs"
+    ? new URL("../../../scripts/windows/" + nome, import.meta.url)
+    : new URL("./" + nome, import.meta.url));
+}
 async function consultar(script, args = [], { execFileImpl = execFile, env = process.env, timeout = 10_000, signal } = {}) {
   return new Promise((done, fail) => execFileImpl(powershell(env),
-    ["-NoProfile", "-NonInteractive", "-Command", script, ...args],
-    { windowsHide: true, timeout, maxBuffer: 1024 * 1024, encoding: "utf8", ...(signal ? {signal} : {}) },
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptDoPacote(script), ...args],
+    { windowsHide: true, timeout, signal, maxBuffer: 1024 * 1024, encoding: "utf8" },
     (error, stdout) => error ? fail(error) : done(String(stdout).trim())));
 }
 async function sidAtual(options = {}) {
@@ -411,7 +424,7 @@ async function sidAtual(options = {}) {
   const root = sistema32(options.env || process.env);
   if (!sids.has(executor)) sids.set(executor, new Map());
   const cache = sids.get(executor);
-  if (!cache.has(root)) cache.set(root, consultar("[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value", [], options)
+  if (!cache.has(root)) cache.set(root, consultar("sistema-windows.ps1", ["sid"], options)
     .then(s => SID.test(s) ? s : null, () => null).then(s => { if (!s) cache.delete(root); return s; }));
   return cache.get(root);
 }
@@ -426,7 +439,7 @@ const DONO_TTL_MS = 30_000;
 // esticada só enquanto a consulta não responde. Medido na VM em 06/12/2026: a negação passageira
 // trocava as regras do navegador para «nada liberado» e derrubava a sessão do robô.
 const DONO_TOLERANCIA_MS = 2 * 60_000;
-const base64 = texto => "'" + Buffer.from(texto, "utf8").toString("base64") + "'";
+const base64 = texto => Buffer.from(texto, "utf8").toString("base64");
 
 /** Aceita caminho direto; chamadores portáveis passam (stat, caminho).
  * O cache positivo dura 30 s, por executor, instalação, SID, caminho e identidade.
@@ -451,11 +464,8 @@ export async function ehDoUsuario(infoOuCaminho, caminhoOuOpcoes, opcoes = {}) {
     const key = id ? JSON.stringify([sistema32(options.env || process.env), sid, normalizar(caminho), id, String(info.ctimeNs ?? info.ctimeMs ?? "")]) : null;
     const agora = (options.agora || Date.now)();
     if (key && cache.get(key)?.ate > agora) return true;
-    // PS 5.1 reinterpreta os argumentos após -Command como texto. Base64 em argumento
-    // separado impede que aspas, $, ; ou crases do nome virem código. O script é fixo.
-    const script = "& { $ErrorActionPreference='Stop'; $args[0]=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($args[0])); (Get-Acl -LiteralPath $args[0]).GetOwner([System.Security.Principal.SecurityIdentifier]).Value }";
     let owner;
-    try { owner = await consultar(script, ["'" + Buffer.from(caminho, "utf8").toString("base64") + "'"], options); }
+    try { owner = await consultar("sistema-windows.ps1", ["dono", base64(caminho)], options); }
     catch (erro) {
       const visto = key ? cache.get(key)?.visto : undefined;
       if (erro?.killed !== true || visto === undefined || (options.agora || Date.now)() - visto > DONO_TOLERANCIA_MS) return false;
@@ -479,43 +489,87 @@ export async function ehDoUsuario(infoOuCaminho, caminhoOuOpcoes, opcoes = {}) {
   } catch { return false; }
 }
 
+const tokensComuns = new WeakMap();
+const agoraMs = () => Math.floor(performance.now());
+export const prazoVerificacoesPartida = (agora = agoraMs) => agora() + 80_000;
+
+class PartidaOcupada extends SistemaNaoSuportado {}
+const ORIENTACAO_PARTIDA = "O computador pode estar ocupado. Basta abrir o TCF Raio de novo.";
+const TOKEN_ELEVADO = "O TCF Raio não roda como administrador. Rode sem «Executar como administrador».";
+
+// Token, DACL e eventuais releituras pelo mesmo processo compartilham o prazo monotônico.
+async function confirmarNaPartida(options, descricao, verificar) {
+  const { agora = agoraMs, esperar = esperarMs, signal, tentativas = Infinity } = options;
+  const fim = options.prazoPartida ?? prazoVerificacoesPartida(agora);
+  let pausa = options.pausaMs ?? 1_000;
+  let limite = options.timeout > 0 ? options.timeout : 15_000;
+  let causa;
+  // A leitura do .ps1 e o agendamento sob carga também consomem tempo. Recalcule
+  // no instante do execFile: no Node, passar timeout zero desativaria o limite.
+  const consultarAntesDoFim = (script, args = []) => {
+    const restante = Math.floor(fim - agora());
+    if (restante <= 0) return "";
+    return consultar(script, args, { ...options, timeout: Math.min(limite, restante) });
+  };
+  for (let n = 1; n <= tentativas && agora() < fim; n++) {
+    signal?.throwIfAborted();
+    try {
+      if (await verificar(consultarAntesDoFim)) {
+        if (agora() <= fim) return;
+        break;
+      }
+      causa = undefined;
+    } catch (erro) {
+      if (erro instanceof SistemaNaoSuportado) throw erro;
+      causa = erro;
+    }
+    signal?.throwIfAborted();
+    const espera = Math.min(pausa, fim - agora());
+    if (n === tentativas || espera < 0) break;
+    if (espera > 0) await esperar(espera, undefined, { signal });
+    pausa = Math.min(2 * pausa, 8_000);
+    if (options.timeout === undefined) limite = Math.min(2 * limite, 45_000);
+  }
+  const detalhe = causa?.killed || causa?.code === "ETIMEDOUT" ? " O PowerShell excedeu o prazo." : "";
+  throw new PartidaOcupada("O Windows não conseguiu confirmar " + descricao + " a tempo." + detalhe + " " + ORIENTACAO_PARTIDA, { cause: causa });
+}
+
 /** Recusa o token elevado antes de criar estado, ler chave ou abrir o terminal. */
 export async function exigirTokenComum(options = {}) {
-  try {
-    const token = await consultar("$p=New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent()); if($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){'ELEVADO'}else{'COMUM'}", [], options);
-    if (token === "COMUM") return;
-  } catch {}
-  throw new SistemaNaoSuportado('O TCF Raio não roda como administrador. Rode sem «Executar como administrador»; não foi possível confirmar um token comum.');
+  const executor = options.execFileImpl || execFile;
+  const root = sistema32(options.env || process.env);
+  if (tokensComuns.get(executor)?.has(root)) return;
+  await confirmarNaPartida(options, "as permissões da sessão", async consultarAntesDoFim => {
+    const token = await consultarAntesDoFim("sistema-windows.ps1", ["token"]);
+    if (token === "ELEVADO") throw new SistemaNaoSuportado(TOKEN_ELEVADO);
+    return token === "COMUM";
+  });
+  if (!tokensComuns.has(executor)) tokensComuns.set(executor, new Set());
+  tokensComuns.get(executor).add(root);
 }
 
 /** Mesma rotina do instalador, carregada apenas quando o agente Windows inicia. */
 export async function protegerEstado(caminho, options = {}) {
-  const scriptUrl = path.basename(fileURLToPath(import.meta.url)) === "windows.mjs"
-    ? new URL("../../../scripts/windows/proteger-estado.ps1", import.meta.url)
-    : new URL("./proteger-estado.ps1", import.meta.url);
-  // Logo depois de instalar/atualizar, a janela e o agente partem juntos e fazem esta mesma proteção
-  // enquanto o navegador ainda é extraído: o PowerShell pode falhar ou estourar o prazo por instantes
-  // (VM, 07/12/2026: «agente-fim.txt» mostrou o agente desistindo aqui e ninguém ficava rodando).
-  // Repete algumas vezes; só segue com a confirmação positiva, como antes.
-  const tentativas = options.tentativas ?? 4, pausaMs = options.pausaMs ?? 3000;
-  let causa;
-  for (let tentativa = 1; tentativa <= tentativas; tentativa++) {
-    try {
-      const script = (await readFile(scriptUrl, "utf8")).replace(/^\uFEFF/, "");
-      const resposta = await consultar("& { " + script + "\n}", [base64(caminho)], options);
-      if (resposta === "TCF_ESTADO_PRIVADO") return;
-      causa = undefined;
-    } catch (cause) { causa = cause; }
-    if (tentativa < tentativas) await new Promise((ok) => setTimeout(ok, pausaMs));
-  }
-  if (causa) throw new SistemaNaoSuportado("Não foi possível proteger a DACL exclusiva da pasta de estado; o agente não inicia.", { cause: causa });
-  throw new SistemaNaoSuportado("A DACL exclusiva da pasta de estado não foi confirmada; o agente não inicia.");
+  await confirmarNaPartida(options, "a DACL exclusiva da pasta de estado", async consultarAntesDoFim => {
+    const resposta = await consultarAntesDoFim("agente-proteger-estado.ps1", [base64(caminho)]);
+    if (resposta === "TCF_DACL_DIVERGENTE") throw new SistemaNaoSuportado("A DACL da pasta de estado está divergente após a proteção. O TCF Raio não iniciou por segurança.");
+    if (resposta === "TCF_ESTADO_INVALIDO") throw new SistemaNaoSuportado("A pasta de estado é inválida ou contém link ou junção. O TCF Raio não iniciou por segurança.");
+    if (resposta === "TCF_TOKEN_ELEVADO") throw new SistemaNaoSuportado(TOKEN_ELEVADO);
+    return resposta === "TCF_ESTADO_PRIVADO";
+  });
+}
+
+/** Aviso independente da pasta de estado, só para a pessoa que aguardava a janela. */
+export async function avisarPartidaOcupada(erro, argv, options = {}) {
+  if (!(erro instanceof PartidaOcupada)) return;
+  if (argv.length && !(argv.length === 1 && argv[0] === "--permissoes")) return;
+  await consultar("sistema-windows.ps1", ["aviso"],
+    { ...options, timeout: 45_000 }).catch(() => {});
 }
 
 /** Transfere a DACL antes de gravar conteúdo no temporário. Falha deixa o original intacto. */
 export async function copiarDacl(original, temporario, options = {}) {
-  const script = "& { $ErrorActionPreference='Stop'; $a=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($args[0])); $b=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($args[1])); $acl=Get-Acl -LiteralPath $a; $dacl=$acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access); Set-Acl -LiteralPath $b -AclObject $acl; $n={param($x) $f=if($x -match '^D:([A-Z]*)'){$matches[1]}else{''}; ($f.Contains('P')).ToString() + ($x -replace '^D:[A-Z]*','D:')}; if((& $n ((Get-Acl -LiteralPath $b).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access))) -cne (& $n $dacl)){throw 'DACL divergente'}; 'TCF_DACL_COPIADA' }";
-  const resposta = await consultar(script, [base64(original), base64(temporario)], options);
+  const resposta = await consultar("sistema-windows.ps1", ["copiar-dacl", base64(original), base64(temporario)], options);
   if (resposta !== "TCF_DACL_COPIADA") throw new Error("Não foi possível preservar a DACL do arquivo original.");
 }
 
@@ -543,8 +597,30 @@ export function padraoPermissoes() {
 // ---------- Terminal ----------
 
 export function shell(comando, env = process.env) {
-  return { programa: powershell(env), argumentos: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
-    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $global:LASTEXITCODE=$null; & {\n" + comando + "\n}; $tcfOk=$?; if($null -ne $LASTEXITCODE){exit $LASTEXITCODE}; if($tcfOk){exit 0}else{exit 1}"] };
+  return { programa: powershell(env), argumentos: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"],
+    script: "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $global:LASTEXITCODE=$null; $global:Error.Clear()\n" +
+      "try { & {\n" + comando + "\n} } catch { Write-Error -ErrorRecord $_ -ErrorAction Continue }\n" +
+      // PS 5.1 pode registrar stderr nativo em Error mesmo com exit 0.
+      "$tcfErrors=@($global:Error | Where-Object { $_.FullyQualifiedErrorId -notmatch '^NativeCommandError' })\n" +
+      "if(@($tcfErrors | Where-Object { $_.Exception -is [System.Management.Automation.CommandNotFoundException] }).Count -gt 0){[Console]::Error.WriteLine('Este computador é Windows: use PowerShell.')}\n" +
+      "if($tcfErrors.Count -gt 0){exit 1}; if($null -ne $LASTEXITCODE){exit $LASTEXITCODE}; exit 0\n" };
+}
+
+/** Estado já protegido na partida; o temporário recebe DACL antes de conter código. */
+export async function prepararShell(comando, env = process.env, { statePath = pastaEstado(env), proteger = protegerEstado, signal } = {}) {
+  const info = await lstatFs(statePath);
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Pasta de estado inválida para o comando.");
+  const dir = await mkdtemp(path.join(statePath, "comando-"));
+  const limpar = () => rm(dir, { recursive: true, force: true });
+  try {
+    signal?.throwIfAborted();
+    await proteger(dir, { env, signal });
+    signal?.throwIfAborted();
+    const arquivo = path.join(dir, "comando.ps1");
+    const { script, ...command } = shell(comando, env);
+    await writeFile(arquivo, "\ufeff" + script, { flag: "wx", mode: 0o600 });
+    return { ...command, argumentos: [...command.argumentos, arquivo], limpar };
+  } catch (error) { await limpar(); throw error; }
 }
 
 /** Nenhum grupo POSIX; taskkill encerra a árvore no Windows. */
@@ -579,7 +655,7 @@ const sistema32 = (env) => {
 };
 
 /** Abre um endereço http(s) no navegador padrão, sem console e sem passar por um shell. */
-export function abrirEndereco(url, { spawnImpl = spawn, env = process.env } = {}) {
+export function abrirEndereco(url, { confirmarPartida = false, spawnImpl = spawn, env = process.env } = {}) {
   const endereco = new URL(url);
   if (endereco.protocol !== "https:" && endereco.protocol !== "http:") throw new Error("Só endereços http e https são abertos.");
   // Vai a forma normalizada pelo URL (sem espaços nem aspas soltas), nunca o texto recebido.
@@ -589,22 +665,141 @@ export function abrirEndereco(url, { spawnImpl = spawn, env = process.env } = {}
   });
   child.on("error", () => {});
   child.unref();
+  // A partida do processo não comprova que o navegador carregou a página.
+  if (confirmarPartida) return new Promise(resolve => {
+    child.once("spawn", () => resolve(true));
+    child.once("error", () => resolve(false));
+  });
+}
+
+/**
+ * Abre um endereço https no Google Chrome da pessoa (no perfil normal dela, onde a extensão da loja
+ * é instalada). Sem Chrome instalado, cai no navegador padrão. Devolve se foi o Chrome.
+ */
+function chromeInstalado(env, existe = existsSync) {
+  const pastas = [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA].filter((p) => typeof p === "string" && /^[A-Z]:\\/i.test(p));
+  return pastas.map((base) => w.join(base, "Google", "Chrome", "Application", "chrome.exe")).find((c) => {
+    try {
+      return existe(c);
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function abrirNoChrome(url, { spawnImpl = spawn, env = process.env, existe = existsSync } = {}) {
+  const endereco = new URL(url);
+  if (endereco.protocol !== "https:") throw new Error("Só endereços https são abertos.");
+  const programa = chromeInstalado(env, existe);
+  if (!programa || /[\0\r\n]/.test(programa)) {
+    abrirEndereco(endereco.href, { spawnImpl, env });
+    return { chrome: false };
+  }
+  // Abre o Chrome por um PowerShell de vida curta que escreve só o PID e sai após Start-Process:
+  // depois que esse lançador sai, o navegador fica sem ancestral vivo no agente e um taskkill /T
+  // no agente já não o alcança (mas ainda pode alcançá-lo enquanto o lançador não termina).
+  let caiu = false;
+  let finalizou = false;
+  const cair = () => {
+    if (caiu || finalizou) return;
+    caiu = true;
+    finalizou = true;
+    abrirEndereco(endereco.href, { spawnImpl, env });
+  };
+  const script =
+    "$ErrorActionPreference='Stop';" +
+    "(Start-Process -FilePath '" + aspasPowerShell(programa) + "' -ArgumentList '" + aspasPowerShell(endereco.href) + "' -PassThru).Id";
+  let child;
+  try {
+    child = spawnImpl(
+      powershell(env),
+      argumentosJanela(script),
+      // Sem `detached`: no Windows ele cria o PowerShell sem console e o Start-Process falha em silêncio
+      // (código 0, saída vazia, Chrome não abre — prova em VM de 11/12/2026). O lançador sai logo do mesmo jeito.
+      { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
+    );
+  } catch {
+    cair();
+    return { chrome: false };
+  }
+  let saida = "";
+  let estourou = false;
+  let stdoutFim = !(child.stdout && typeof child.stdout.on === "function");
+  const concluir = (code) => {
+    if (finalizou || caiu) return;
+    if (code !== 0) {
+      cair();
+      return;
+    }
+    finalizou = true;
+    const texto = saida.trim();
+    const numero = !estourou && /^\d+$/.test(texto) ? Number(texto) : null;
+    const pid = Number.isSafeInteger(numero) && numero > 0 ? numero : null;
+    // Sem PID o lançador não abriu nada (Start-Process -PassThru sempre escreve o número quando abre):
+    // abre pelo navegador padrão, uma vez só.
+    if (pid === null) {
+      finalizou = false;
+      cair();
+      return;
+    }
+    // O agente roda em segundo plano: sem isto o Chrome recém-aberto nasce atrás da janela do TCF Raio.
+    // Com PID válido traz pelo processo (e cai na busca por executável se ele só entregou a aba);
+    // sem PID válido procura direto pelo executável (excluindo --type=, --app= e janela-perfil).
+    trazerParaFrente(pid, { spawnImpl, env, navegador: programa });
+  };
+  if (!stdoutFim) {
+    child.stdout.on("data", (pedaco) => {
+      const parte = String(pedaco);
+      if (saida.length + parte.length > 64) {
+        estourou = true;
+        return;
+      }
+      saida += parte;
+    });
+    child.stdout.on("end", () => { stdoutFim = true; });
+    child.stdout.on("error", () => { stdoutFim = true; });
+  }
+  child.on("error", cair);
+  child.on("close", concluir);
+  child.on("exit", (code) => {
+    if (code !== 0) cair();
+    else if (stdoutFim) concluir(code);
+  });
+  child.unref();
+  return { chrome: true };
+}
+
+/** Verifica (só listando pastas, sem seguir links) se a extensão da loja está em algum perfil do Chrome. */
+export async function extensaoChromeInstalada({ env = process.env, id, lstat = lstatFs, readdir = readdirFs } = {}) {
+  let base;
+  try {
+    if (!env?.LOCALAPPDATA) return null;
+    base = normalizar(env.LOCALAPPDATA);
+    if (!/^[A-Z]:\\./.test(base)) return null;
+  } catch {
+    return null;
+  }
+  return extensaoEmPerfisChrome({ base, subpastas: ["Google", "Chrome", "User Data"], id, pathImpl: w, lstatImpl: lstat, readdirImpl: readdir });
 }
 
 /**
  * Traz para a frente a janela principal de um processo que o TCF Raio acabou de abrir. O agente
  * roda em segundo plano, e o Windows abriria a janela ATRÁS das outras (só piscando na barra).
- * Espera a janela existir e usa o toque de ALT que libera a troca de primeiro plano.
+ * Espera a janela existir e pede foco uma vez, sem simular teclas.
  */
-function trazerParaFrente(pid, { spawnImpl, env }) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return;
+const PERFIL_DA_JANELA_TEXTO = "janela-perfil";
+// Dentro de aspas simples do PowerShell, as aspas tipográficas (‘ ’ ‚ ‛) também fecham a string: todas dobram.
+const aspasPowerShell = (texto) => String(texto).replace(/['\u2018\u2019\u201A\u201B]/g, (c) => c + c);
+function executarParaFrente(buscaHandle, { expandir = false, spawnImpl = spawn, env = process.env } = {}) {
   const script =
     "$ErrorActionPreference='SilentlyContinue';" +
-    "Add-Type -Namespace Tcf -Name Janela -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr h); [DllImport(\"user32.dll\")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);';" +
-    "$h=[IntPtr]::Zero; foreach($i in 1..400){ $p=Get-Process -Id " + pid + "; if(!$p){break}; $h=$p.MainWindowHandle; if($h -ne [IntPtr]::Zero){break}; Start-Sleep -Milliseconds 300 };" +
-    "if($h -ne [IntPtr]::Zero){ foreach($i in 1..2){ if([Tcf.Janela]::IsIconic($h)){[void][Tcf.Janela]::ShowWindow($h,9)}; [Tcf.Janela]::keybd_event(0x12,0,0,[UIntPtr]::Zero); [void][Tcf.Janela]::SetForegroundWindow($h); [Tcf.Janela]::keybd_event(0x12,0,2,[UIntPtr]::Zero); Start-Sleep -Milliseconds 1200 } }";
+    "Add-Type -Namespace Tcf -Name Janela -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr h); [DllImport(\"user32.dll\")] public static extern bool FlashWindow(IntPtr h, bool invert); [DllImport(\"user32.dll\")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);';" +
+    buscaHandle +
+    "if($h -ne [IntPtr]::Zero){ " +
+    (expandir ? "[void][Tcf.Janela]::PostMessage($h,0x8433,[IntPtr]::Zero,[IntPtr]::Zero);" : "") +
+    "if([Tcf.Janela]::IsIconic($h)){[void][Tcf.Janela]::ShowWindow($h,9)}; if(![Tcf.Janela]::SetForegroundWindow($h)){[void][Tcf.Janela]::FlashWindow($h,$true)} }";
   // -EncodedCommand (UTF-16LE em base64): nenhuma aspa passa pela linha de comando.
-  const frente = spawnImpl(powershell(env), ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
+  const frente = spawnImpl(powershell(env), argumentosJanela(script), {
     stdio: "ignore",
     windowsHide: true,
   });
@@ -612,8 +807,58 @@ function trazerParaFrente(pid, { spawnImpl, env }) {
   frente.unref();
 }
 
+function trazerParaFrente(pid, { spawnImpl, env, navegador, expandir }) {
+  const temPid = Number.isSafeInteger(pid) && pid > 0;
+  const temNavegador = typeof navegador === "string" && navegador && !/[\0\r\n]/.test(navegador);
+  if (!temPid && !temNavegador) return;
+  // Com PID: espera a janela daquele processo. Se ele só entregou a aba a um Chrome já aberto e
+  // saiu ($h continua zero), ou sem PID válido, procura a janela pelo executável (tentando por
+  // até ~15 s) — nunca a do TCF Raio (--app, perfil próprio) nem a do navegador do TCF Raio (outro executável).
+  // Só traz a janela se houver UMA candidata: com dois Chromes (diretórios de dados diferentes) não dá para saber qual
+  // recebeu a aba, e trazer a errada seria pior que não trazer nenhuma (revisão de Codex e Astra, rodada 7).
+  const buscaPid = temPid
+    ? "foreach($i in 1..400){ $p=Get-Process -Id " + pid + "; if(!$p){break}; $h=$p.MainWindowHandle; if($h -ne [IntPtr]::Zero){break}; Start-Sleep -Milliseconds 300 };"
+    : "";
+  const buscaNavegador = temNavegador
+    ? "if($h -eq [IntPtr]::Zero){ foreach($i in 1..30){ $hs=@(); foreach($c in @(Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\")){ if($c.ExecutablePath -ne '" + aspasPowerShell(navegador) + "' -or $c.CommandLine -match '--type=' -or $c.CommandLine -match '--app=' -or $c.CommandLine -match '" + PERFIL_DA_JANELA_TEXTO + "'){continue}; $q=Get-Process -Id $c.ProcessId; if($q -and $q.MainWindowHandle -ne [IntPtr]::Zero){ $hs+=$q.MainWindowHandle } }; $u=@($hs | Select-Object -Unique); if($u.Count -eq 1){$h=$u[0]; break}; if($u.Count -gt 1){break}; Start-Sleep -Milliseconds 500 } };"
+    : "";
+  executarParaFrente("$h=[IntPtr]::Zero;" + buscaPid + buscaNavegador, { spawnImpl, env, expandir });
+}
+
 const PERFIL_DA_JANELA = "janela-perfil";
 const PID_DA_JANELA = "janela.pid";
+
+const PERFIL_VIDRO = w.join("vidro", "perfil");
+
+/** Só aceita o executável regular no lugar previsto, sem desvios por links ou junções. */
+export function localizarElectron({ env = process.env, ler = readFileSync, lstatImpl = lstatSync, realpathImpl = realpathSync.native } = {}) {
+  if (env.TCF_RAIO_SEM_VIDRO === "1") return null;
+  try {
+    const home = pastaPessoal(env);
+    const homeReal = normalizar(realpathImpl(home));
+    // No produto, só a pasta do próprio programa (que o instalador controla e o agente de arquivos protege).
+    // A pasta de ensaio fora dela só vale com a variável da prévia: nunca carregar executável de pasta solta.
+    const instalado = w.join(pastaVidro(env), "electron", "electron.exe");
+    const lugares = [instalado];
+    if (env.TCF_RAIO_PREVIA_VIDRO === "1") lugares.push(w.join(home, "TCF-Raio-vidro-teste", "electron", "electron.exe"));
+    for (const arquivo of lugares) {
+      if (!dentroDeLiberado(arquivo, home)) continue;
+      try {
+        const info = lstatImpl(arquivo);
+        if (!info.isFile() || info.isSymbolicLink()) continue;
+        const real = normalizar(realpathImpl(arquivo));
+        if (real !== w.join(homeReal, w.relative(home, arquivo))) continue;
+        if (arquivo === instalado) {
+          const selo = w.join(w.dirname(arquivo), "tcf-runtime.txt");
+          if (normalizar(realpathImpl(selo)) !== w.join(w.dirname(real), "tcf-runtime.txt") ||
+              !lstatImpl(selo).isFile() || ler(selo, "utf8") !== `${manifestoVidro.versao} ${manifestoVidro.sha256}`) continue;
+        }
+        return real;
+      } catch {}
+    }
+  } catch {}
+  return null;
+}
 
 /**
  * Fecha a janela de Configurações aberta antes (a de «Vincular computador», ou uma que ficou de
@@ -622,7 +867,7 @@ const PID_DA_JANELA = "janela.pid";
  */
 // O pid anotado só vale se ainda for a NOSSA janela (o perfil próprio dela na linha de comando):
 // um pid reaproveitado por outro programa, ou o navegador da pessoa, nunca é tocado.
-async function pidDaJanela(estado, { ler, linha, env = process.env }) {
+async function janelaRegistrada(estado, { ler, linha, env = process.env }) {
   let pid;
   try {
     pid = Number(String(await ler(w.join(estado, PID_DA_JANELA), "utf8")).trim());
@@ -630,22 +875,51 @@ async function pidDaJanela(estado, { ler, linha, env = process.env }) {
     return null;
   }
   if (!Number.isSafeInteger(pid) || pid <= 1) return null;
-  const argumentos = await linha(pid);
-  // O caminho inteiro do perfil (o mesmo que abrirJanela usa), não só o nome da pasta.
-  const esperado = ("--user-data-dir=" + w.join(pastaRaio(env), PERFIL_DA_JANELA)).toLowerCase();
-  return argumentos.some((a) => typeof a === "string" && a.toLowerCase() === esperado) ? pid : null;
+  const perfil = await perfilDaJanela(pid, linha, env);
+  return perfil ? { pid, perfil } : null;
 }
 
-export async function fecharJanelaAnterior(estado, { ler = readFile, apagar = rm, linha = linhaDeComandoDoPid, encerrar = encerrarArvore, env = process.env, esperaMs = 5000, pausa = (ms) => new Promise((done) => setTimeout(done, ms)) } = {}) {
-  const pid = await pidDaJanela(estado, { ler, linha, env });
-  await apagar(w.join(estado, PID_DA_JANELA), { force: true }).catch(() => {});
-  if (pid === null) return false;
-  const fechou = await encerrar(pid);
-  // A próxima janela usa o mesmo perfil: só abre depois de o processo antigo sumir de verdade
-  // (visto em Windows real: abrir no meio do encerramento perdia a janela nova).
-  for (let esperou = 0; esperou < esperaMs && (await linha(pid)).length; esperou += 250) await pausa(250);
-  await pausa(Math.min(700, esperaMs));
-  return fechou;
+async function perfilDaJanela(pid, linha, env) {
+  const args = (await linha(pid)).filter(a => typeof a === "string").map(a => a.toLowerCase());
+  return [PERFIL_DA_JANELA, PERFIL_VIDRO].find(perfil =>
+    args.includes("--user-data-dir=" + w.join(pastaRaio(env), perfil).toLowerCase()));
+}
+
+export async function fecharJanelaAnterior(estado, { pidEsperado, ler = readFile, apagar = rm, linha = linhaDeComandoDoPid, encerrar = encerrarArvore, env = process.env, esperaMs = 30_000, pausa = (ms) => new Promise((done) => setTimeout(done, ms)) } = {}) {
+  const pid = (await janelaRegistrada(estado, { ler, linha, env }))?.pid ?? null;
+  if (pidEsperado !== undefined && pid !== pidEsperado) return false;
+  if (pid !== null) {
+    await encerrar(pid);
+    for (let esperou = 0; await perfilDaJanela(pid, linha, env); esperou += 250) {
+      if (esperou >= esperaMs) throw Error("A janela anterior ainda está fechando. Abra o TCF Raio de novo pelo menu.");
+      await pausa(250);
+    }
+  }
+  // A rotina de saída nunca apaga o registro compartilhado: ele pode já ser de outra abertura.
+  if (pidEsperado === undefined) await apagar(w.join(estado, PID_DA_JANELA), { force: true }).catch(() => {});
+  return pid !== null;
+}
+
+/**
+ * Traz para a frente o navegador da própria pessoa (Chrome, Edge ou Brave com a extensão), quando
+ * é nele que ela precisa clicar. Só escolhe uma janela comum de navegador: a janela de
+ * Configurações do TCF Raio (modo aplicativo) fica de fora pelo título. Prefere a janela que
+ * mostra o ChatGPT ou a aba «TCF Raio»; nenhum dado sai desta máquina.
+ */
+export function trazerNavegadorDaPessoaParaFrente({ spawnImpl = spawn, env = process.env, existe = existsSync } = {}) {
+  const chrome = chromeInstalado(env, existe);
+  const preferirChrome = typeof chrome === "string" && chrome && !/[\0\r\n]/.test(chrome)
+    ? "@($j | Where-Object { $_.Path -eq '" + aspasPowerShell(chrome) + "' }) + "
+    : "";
+  // Reaproveita o mesmo filtro de processos de trazerParaFrente para nunca puxar a janela --app nem o Chromium próprio.
+  const busca =
+    "$h=[IntPtr]::Zero;" +
+    "$alvos=@(Get-CimInstance Win32_Process -Filter \"Name='chrome.exe' OR Name='msedge.exe' OR Name='brave.exe'\" | Where-Object { $_.CommandLine -notmatch '--type=' -and $_.CommandLine -notmatch '--app=' -and $_.CommandLine -notmatch '" + PERFIL_DA_JANELA_TEXTO + "' -and $_.ExecutablePath -notmatch 'TCF Raio\\\\chromium' });" +
+    "$j=@(foreach($c in $alvos){ $q=Get-Process -Id $c.ProcessId; if($q -and $q.MainWindowHandle -ne [IntPtr]::Zero -and $q.MainWindowTitle -notmatch '^Configura.{1,6}es . TCF Raio'){ $q } });" +
+    "$p=@($j | Where-Object { $_.MainWindowTitle -match 'ChatGPT|OpenAI|TCF Raio|Plugins' }) + " + preferirChrome + "@($j | Where-Object { $_.ProcessName -eq 'chrome' }) + $j | Select-Object -First 1;" +
+    "if($p){ $h=$p.MainWindowHandle };";
+  executarParaFrente(busca, { spawnImpl, env });
+  return true;
 }
 
 /** Traz para a frente a janela de um processo que o TCF Raio abriu (o navegador dele). */
@@ -654,11 +928,234 @@ export function trazerProcessoParaFrente(pid, { spawnImpl = spawn, env = process
 }
 
 /** Traz para a frente a janela de Configurações que já está aberta. false: não há janela nossa. */
-export async function trazerJanelaParaFrente(estado, { ler = readFile, linha = linhaDeComandoDoPid, spawnImpl = spawn, env = process.env } = {}) {
-  const pid = await pidDaJanela(estado, { ler, linha, env });
-  if (pid === null) return false;
-  trazerParaFrente(pid, { spawnImpl, env });
+export async function trazerJanelaParaFrente(estado, { vidro, ler = readFile, linha = linhaDeComandoDoPid, spawnImpl = spawn, env = process.env } = {}) {
+  const janela = await janelaRegistrada(estado, { ler, linha, env });
+  if (!janela || (vidro !== undefined && (janela.perfil === PERFIL_VIDRO) !== vidro)) return false;
+  trazerParaFrente(janela.pid, { spawnImpl, env, expandir: vidro === true });
   return true;
+}
+
+const TIPO_ARRANJO =
+  "if(-not('Tcf.Arranjo' -as [type])){Add-Type -Namespace Tcf -Name Arranjo -MemberDefinition '" +
+  "[StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; } " +
+  "[StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; } " +
+  "[StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public int dwFlags; } " +
+  "[StructLayout(LayoutKind.Sequential)] public struct WINDOWPLACEMENT { public int length; public int flags; public int showCmd; public POINT ptMinPosition; public POINT ptMaxPosition; public RECT rcNormalPosition; } " +
+  "[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware(); " +
+  "[DllImport(\"user32.dll\")] public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr v); " +
+  "[DllImport(\"user32.dll\")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint f); " +
+  "[DllImport(\"user32.dll\")] public static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO i); " +
+  "[DllImport(\"user32.dll\")] public static extern uint GetDpiForWindow(IntPtr h); " +
+  "[DllImport(\"shcore.dll\")] public static extern int GetDpiForMonitor(IntPtr m, int t, out uint x, out uint y); " +
+  "[DllImport(\"user32.dll\")] public static extern bool GetWindowRect(IntPtr h, out RECT r); " +
+  "[DllImport(\"user32.dll\")] public static extern bool GetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT w); " +
+  "[DllImport(\"user32.dll\")] public static extern bool SetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT w); " +
+  "[DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int X, int Y, int cx, int cy, uint f); " +
+  "[DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int c); " +
+  "[DllImport(\"user32.dll\")] public static extern int GetWindowLong(IntPtr h, int i); " +
+  "[DllImport(\"user32.dll\")] public static extern int SetWindowLong(IntPtr h, int i, int v); " +
+  "[DllImport(\"user32.dll\")] public static extern bool SetLayeredWindowAttributes(IntPtr h, uint c, byte a, uint f); " +
+  "[DllImport(\"user32.dll\")] public static extern bool IsWindow(IntPtr h); " +
+  "[DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr h); " +
+  "[DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr h); " +
+  "[DllImport(\"user32.dll\")] public static extern bool IsZoomed(IntPtr h); " +
+  "public delegate bool EnumWindowsProc(IntPtr h, IntPtr l); " +
+  "[DllImport(\"user32.dll\")] public static extern bool EnumWindows(EnumWindowsProc f, IntPtr l); " +
+  "[DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); " +
+  "'};" +
+  "try{[void][Tcf.Arranjo]::SetProcessDpiAwarenessContext([IntPtr](-4))}catch{try{[void][Tcf.Arranjo]::SetProcessDPIAware()}catch{}};";
+
+// 0–255. ~72%: o texto do painel continua legível e dá para ver o navegador por trás.
+const OPACIDADE_PAINEL = 185;
+const retanguloValido = (r) => r && ["left", "top", "right", "bottom"].every((k) => Number.isFinite(r[k]));
+const handleValido = (v) => {
+  const s = typeof v === "number" && Number.isSafeInteger(v) ? String(v) : typeof v === "string" ? v.trim() : "";
+  return /^-?\d+$/.test(s) && s !== "0" ? s : null;
+};
+
+/** Calcula o retângulo do painel do TCF na área útil do monitor (respeitando DPI). */
+export function calcularArranjoJanelas(monitor) {
+  if (!retanguloValido(monitor)) return null;
+  const dpi = Number.isFinite(monitor.dpi) && monitor.dpi > 0 ? monitor.dpi : 96;
+  const workLeft = Math.trunc(monitor.left);
+  const workTop = Math.trunc(monitor.top);
+  const workW = Math.trunc(monitor.right) - workLeft;
+  const workH = Math.trunc(monitor.bottom) - workTop;
+  if (workW <= 0 || workH <= 0) return null;
+  const escala = dpi / 96;
+  const estreita = workW / escala < 1100;
+  if (estreita) {
+    const painelH = Math.min(Math.round(260 * escala), Math.max(1, Math.floor(workH / 2)));
+    const acimaDoPainel = workH - painelH;
+    return {
+      estreita: true,
+      painel: { x: workLeft, y: workTop + acimaDoPainel, width: workW, height: painelH },
+    };
+  }
+  const painelW = Math.min(Math.round(340 * escala), Math.max(1, Math.floor(workW / 2)));
+  const esquerdaDoPainel = workW - painelW;
+  return {
+    estreita: false,
+    painel: { x: workLeft + esquerdaDoPainel, y: workTop, width: painelW, height: workH },
+  };
+}
+
+const retanguloAplicado = (lido, plano) => (retanguloValido(lido)
+  ? { left: Math.trunc(lido.left), top: Math.trunc(lido.top), right: Math.trunc(lido.right), bottom: Math.trunc(lido.bottom) }
+  : { left: plano.x, top: plano.y, right: plano.x + plano.width, bottom: plano.y + plano.height });
+
+/**
+ * Arruma uma vez somente o painel do TCF, no monitor onde ele está: 340 px lógicos
+ * à direita ou faixa inferior em tela estreita. O navegador mantém sua geometria.
+ * Sem confirmação de aplicação, limpa o topmost e devolve null para manter o fallback.
+ */
+export async function arrumarJanelas({
+  estado,
+  ler = readFile,
+  linha = linhaDeComandoDoPid,
+  execFileImpl = execFile,
+  env = process.env,
+  timeout = 15_000,
+} = {}) {
+  let salvo = null;
+  const opcoes = { execFileImpl, env, timeout };
+  try {
+    const janela = estado && await janelaRegistrada(estado, { ler, linha, env });
+    if (!janela) return null;
+    // O configurador dispensa a volta por timer. A cápsula restaura seus próprios limites.
+    if (janela.perfil === PERFIL_VIDRO) return { vidro: true };
+    const pidJanela = janela.pid;
+    const scriptLeitura =
+      "$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.Encoding]::UTF8;" +
+      TIPO_ARRANJO +
+      "$lerWin={param($h)if($h -eq [IntPtr]::Zero){return $null};$r=New-Object Tcf.Arranjo+RECT;if(-not [Tcf.Arranjo]::GetWindowRect($h,[ref]$r)){return $null};$wp=New-Object Tcf.Arranjo+WINDOWPLACEMENT;$wp.length=[System.Runtime.InteropServices.Marshal]::SizeOf($wp);if(-not [Tcf.Arranjo]::GetWindowPlacement($h,[ref]$wp)){return $null};$est=if([Tcf.Arranjo]::IsIconic($h)){'minimizada'}elseif([Tcf.Arranjo]::IsZoomed($h)){'maximizada'}else{'normal'};@{handle=\"$h\";rect=@{left=$r.Left;top=$r.Top;right=$r.Right;bottom=$r.Bottom};normal=@{left=$wp.rcNormalPosition.Left;top=$wp.rcNormalPosition.Top;right=$wp.rcNormalPosition.Right;bottom=$wp.rcNormalPosition.Bottom};showCmd=$wp.showCmd;flags=$wp.flags;estado=$est}};" +
+      "$pidJanela=" + pidJanela + ";$lista=New-Object System.Collections.ArrayList;" +
+      "$cb=[Tcf.Arranjo+EnumWindowsProc]{param($hw,$l)if([Tcf.Arranjo]::IsWindowVisible($hw)){[uint32]$p=0;[void][Tcf.Arranjo]::GetWindowThreadProcessId($hw,[ref]$p);if($p -eq $pidJanela){[void]$lista.Add($hw)}};$true};" +
+      "[void][Tcf.Arranjo]::EnumWindows($cb,[IntPtr]::Zero);$hPainel=[IntPtr]::Zero;if($lista.Count -eq 1){$hPainel=$lista[0]};" +
+      "$mon=$null;if($hPainel -ne [IntPtr]::Zero){$m=[Tcf.Arranjo]::MonitorFromWindow($hPainel,2);$mi=New-Object Tcf.Arranjo+MONITORINFO;$mi.cbSize=[System.Runtime.InteropServices.Marshal]::SizeOf($mi);if([Tcf.Arranjo]::GetMonitorInfo($m,[ref]$mi)){[uint32]$dx=0;[uint32]$dy=0;$dpi=96;try{if([Tcf.Arranjo]::GetDpiForMonitor($m,0,[ref]$dx,[ref]$dy) -eq 0 -and $dx -gt 0){$dpi=[int]$dx}}catch{};if($dpi -eq 96){try{$w=[Tcf.Arranjo]::GetDpiForWindow($hPainel);if($w -gt 0){$dpi=[int]$w}}catch{}};$mon=@{left=$mi.rcWork.Left;top=$mi.rcWork.Top;right=$mi.rcWork.Right;bottom=$mi.rcWork.Bottom;dpi=$dpi}}};" +
+      "@{monitor=$mon;painel=(& $lerWin $hPainel)} | ConvertTo-Json -Compress -Depth 4";
+    const bruto = await consultarJanela(scriptLeitura, [], opcoes);
+    const lido = bruto ? JSON.parse(bruto) : null;
+    const hPainel = handleValido(lido?.painel?.handle);
+    const plano = calcularArranjoJanelas(lido?.monitor);
+    if (!hPainel || !plano || !retanguloValido(lido?.painel?.rect) || !retanguloValido(lido?.painel?.normal)) return null;
+    const pos = plano.painel;
+    salvo = {
+      pid: pidJanela, plano, monitor: lido.monitor,
+      painel: { handle: hPainel, anterior: lido.painel, aplicado: retanguloAplicado(null, pos) },
+    };
+    const scriptAplicar =
+      "$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.Encoding]::UTF8;" + TIPO_ARRANJO +
+      `$hp=[IntPtr]::new(${hPainel});[uint32]$pidAtual=0;[void][Tcf.Arranjo]::GetWindowThreadProcessId($hp,[ref]$pidAtual);` +
+      `if([Tcf.Arranjo]::IsWindow($hp) -and $pidAtual -eq ${pidJanela}){` +
+      // Maximizado/minimizado: volta ao normal pela WINDOWPLACEMENT com SW_SHOWNOACTIVATE (4) — o ShowWindow(…, SW_RESTORE)
+      // ATIVAVA o painel e tirava o foco do Chrome (revisão Astra, desenho novo). RECT montado à parte e atribuído inteiro.
+      "if([Tcf.Arranjo]::IsIconic($hp) -or [Tcf.Arranjo]::IsZoomed($hp)){$wq=New-Object Tcf.Arranjo+WINDOWPLACEMENT;" +
+      "$wq.length=[System.Runtime.InteropServices.Marshal]::SizeOf($wq);[void][Tcf.Arranjo]::GetWindowPlacement($hp,[ref]$wq);" +
+      `$rq=New-Object Tcf.Arranjo+RECT;$rq.Left=${pos.x};$rq.Top=${pos.y};$rq.Right=${pos.x + pos.width};$rq.Bottom=${pos.y + pos.height};` +
+      "$wq.rcNormalPosition=$rq;$wq.flags=0;$wq.showCmd=4;[void][Tcf.Arranjo]::SetWindowPlacement($hp,[ref]$wq)};" +
+      // HWND_TOPMOST; SWP_SHOWWINDOW | SWP_NOACTIVATE preserva o foco do navegador.
+      `$ok=[Tcf.Arranjo]::SetWindowPos($hp,[IntPtr](-1),${pos.x},${pos.y},${pos.width},${pos.height},0x0050);` +
+      // Painel meio transparente enquanto o robô trabalha: a pessoa vê o navegador por trás (pedido do dono, 13/12).
+      // WS_EX_LAYERED (0x80000) + LWA_ALPHA (2). Falhar aqui não desfaz o arranjo.
+      `if($ok){try{$ex=[Tcf.Arranjo]::GetWindowLong($hp,-20);[void][Tcf.Arranjo]::SetWindowLong($hp,-20,($ex -bor 0x80000));` +
+      `[void][Tcf.Arranjo]::SetLayeredWindowAttributes($hp,0,${OPACIDADE_PAINEL},2)}catch{}};` +
+      "$r=New-Object Tcf.Arranjo+RECT;$leu=[Tcf.Arranjo]::GetWindowRect($hp,[ref]$r);" +
+      "$rect=if($leu){@{left=$r.Left;top=$r.Top;right=$r.Right;bottom=$r.Bottom}}else{$null};" +
+      "@{ok=$ok;painel=$rect}|ConvertTo-Json -Compress -Depth 3}";
+    const saida = await consultarJanela(scriptAplicar, [], opcoes);
+    const aplicado = saida ? JSON.parse(saida) : null;
+    if (aplicado?.ok === true && retanguloValido(aplicado.painel)) {
+      salvo.painel.aplicado = retanguloAplicado(aplicado.painel, pos);
+      return salvo;
+    }
+  } catch {}
+  // Inclusive timeout/saída inválida depois de SetWindowPos: não deixar topmost abandonado.
+  // A restauração usa os prazos dela (NOTOPMOST curto + 30 s), não os 15 s do arranjo (revisão Astra).
+  if (salvo) await restaurarJanelas(salvo, { execFileImpl, env });
+  return null;
+}
+
+/** Retira SEMPRE topmost do painel; só devolve sua geometria/estado se a pessoa não mexeu. */
+// Só o essencial para tirar o «sempre no topo» (compila rápido): roda ANTES e separado da devolução do tamanho, com
+// uma nova tentativa — se o PowerShell grande estourar o prazo, o painel não fica por cima (revisão Astra, desenho novo).
+const TIPO_TOPO =
+  "if(-not('Tcf.Topo' -as [type])){Add-Type -Namespace Tcf -Name Topo -MemberDefinition '" +
+  "[DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int X, int Y, int cx, int cy, uint f); " +
+  "[DllImport(\"user32.dll\")] public static extern bool IsWindow(IntPtr h); " +
+  "[DllImport(\"user32.dll\")] public static extern int GetWindowLong(IntPtr h, int i); " +
+  "[DllImport(\"user32.dll\")] public static extern int SetWindowLong(IntPtr h, int i, int v); " +
+  "[DllImport(\"user32.dll\")] public static extern bool SetLayeredWindowAttributes(IntPtr h, uint c, byte a, uint f); " +
+  "[DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);'};";
+export function scriptTirarDoTopo(hPainel, pid) {
+  return "$ErrorActionPreference='Stop';" + TIPO_TOPO +
+    `$hp=[IntPtr]::new(${hPainel});[uint32]$pidAtual=0;[void][Tcf.Topo]::GetWindowThreadProcessId($hp,[ref]$pidAtual);` +
+    `if([Tcf.Topo]::IsWindow($hp) -and $pidAtual -eq ${pid}){` +
+    // Devolve a opacidade (o painel fica meio transparente só enquanto o robô trabalha). O retorno das APIs é conferido:
+    // só vale «ok» com o alpha 255 aplicado ou o estilo em camadas já retirado; senão quem chama tenta de novo (revisão Sol).
+    "$op=$false;try{$a=[Tcf.Topo]::SetLayeredWindowAttributes($hp,0,255,2);$ex=[Tcf.Topo]::GetWindowLong($hp,-20);" +
+    "[void][Tcf.Topo]::SetWindowLong($hp,-20,($ex -band (-bnot 0x80000)));" +
+    "$op=$a -or (([Tcf.Topo]::GetWindowLong($hp,-20) -band 0x80000) -eq 0)}catch{};" +
+    // HWND_NOTOPMOST; SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE. Tira do topo mesmo se a opacidade falhou.
+    "$topo=[Tcf.Topo]::SetWindowPos($hp,[IntPtr](-2),0,0,0,0,0x0013);if($topo -and $op){'ok'}else{'falhou'}}else{'sem-janela'}";
+}
+
+export async function restaurarJanelas(arranjo, { execFileImpl = execFile, env = process.env, timeout = 30_000, pausa = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  const resultado = { painel: false };
+  try {
+    const hPainel = handleValido(arranjo?.painel?.handle);
+    if (!hPainel || !Number.isSafeInteger(arranjo.pid) || arranjo.pid <= 1) return resultado;
+    for (let vez = 0; vez < 2; vez++) {
+      let r = null;
+      try { r = await consultarJanela(scriptTirarDoTopo(hPainel, arranjo.pid), [], { execFileImpl, env, timeout: 10_000 }); } catch {}
+      if (/^(ok|sem-janela)\s*$/.test(String(r ?? ""))) break;
+      if (vez === 0) await pausa(1000);
+    }
+    const { anterior, aplicado } = arranjo.painel;
+    const comandos = [];
+    if (anterior?.estado === "minimizada" || anterior?.estado === "maximizada") {
+      const showCmd = anterior.estado === "minimizada" ? 7 : 3;
+      const norm = retanguloValido(anterior.normal) ? anterior.normal : null;
+      if (norm) {
+        const flags = Number.isInteger(anterior.flags) ? anterior.flags : 0;
+        comandos.push(
+          "$wp_hp=New-Object Tcf.Arranjo+WINDOWPLACEMENT;" +
+          "$wp_hp.length=[System.Runtime.InteropServices.Marshal]::SizeOf($wp_hp);" +
+          `$wp_hp.flags=${flags};$wp_hp.showCmd=${showCmd};` +
+          // Struct aninhada: montar RECT à parte e atribuir inteiro (não alterar uma cópia).
+          `$rn_hp=New-Object Tcf.Arranjo+RECT;$rn_hp.Left=${Math.trunc(norm.left)};$rn_hp.Top=${Math.trunc(norm.top)};` +
+          `$rn_hp.Right=${Math.trunc(norm.right)};$rn_hp.Bottom=${Math.trunc(norm.bottom)};$wp_hp.rcNormalPosition=$rn_hp;` +
+          "[void][Tcf.Arranjo]::SetWindowPlacement($hp,[ref]$wp_hp);" +
+          `[void][Tcf.Arranjo]::ShowWindow($hp,${showCmd});`
+        );
+      }
+    } else if (retanguloValido(anterior?.rect)) {
+      const r = anterior.rect;
+      const left = Math.trunc(r.left), top = Math.trunc(r.top);
+      const width = Math.trunc(r.right) - left, height = Math.trunc(r.bottom) - top;
+      if (width > 0 && height > 0) comandos.push(`[void][Tcf.Arranjo]::SetWindowPos($hp,[IntPtr]::Zero,${left},${top},${width},${height},0x0014);`);
+    }
+    const comparar = retanguloValido(aplicado)
+      ? ['Left', 'Top', 'Right', 'Bottom'].map(k => `$r.${k} -eq ${Math.trunc(aplicado[k.toLowerCase()])}`).join(' -and ')
+      : '$false';
+    const scriptRestaurar =
+      "$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.Encoding]::UTF8;" + TIPO_ARRANJO +
+      `$hp=[IntPtr]::new(${hPainel});$devolvido=$false;[uint32]$pidAtual=0;[void][Tcf.Arranjo]::GetWindowThreadProcessId($hp,[ref]$pidAtual);` +
+      `if([Tcf.Arranjo]::IsWindow($hp) -and $pidAtual -eq ${arranjo.pid}){try{` +
+      "$r=New-Object Tcf.Arranjo+RECT;" +
+      `if([Tcf.Arranjo]::GetWindowRect($hp,[ref]$r) -and (${comparar})){` +
+      comandos.join("") + (comandos.length ? "$devolvido=$true;" : "") +
+      "}}catch{}finally{" +
+      // HWND_NOTOPMOST; SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE: inclusive se a pessoa moveu.
+      "try{[void][Tcf.Arranjo]::SetLayeredWindowAttributes($hp,0,255,2);$ex=[Tcf.Arranjo]::GetWindowLong($hp,-20);" +
+      "[void][Tcf.Arranjo]::SetWindowLong($hp,-20,($ex -band (-bnot 0x80000)))}catch{};" +
+      "[void][Tcf.Arranjo]::SetWindowPos($hp,[IntPtr](-2),0,0,0,0,0x0013);}};" +
+      "@{painel=$devolvido}|ConvertTo-Json -Compress";
+    const bruto = await consultarJanela(scriptRestaurar, [], { execFileImpl, env, timeout });
+    return { painel: JSON.parse(bruto)?.painel === true };
+  } catch {
+    return resultado;
+  }
 }
 
 /**
@@ -666,9 +1163,56 @@ export async function trazerJanelaParaFrente(estado, { ler = readFile, linha = l
  * aplicativo (sem abas nem barra de endereço). O Edge vem com o Windows; sem nenhum dos dois,
  * cai no navegador padrão. Só endereços do próprio computador (127.0.0.1) viram janela.
  */
-export function abrirJanela(url, { spawnImpl = spawn, env = process.env, existe = existsSync } = {}) {
+export function abrirJanela(url, opcoes = {}) {
+  const { spawnImpl = spawn, env = process.env, localizar = localizarElectron } = opcoes;
   const endereco = new URL(url);
   if (endereco.protocol !== "http:" || endereco.hostname !== "127.0.0.1") return abrirEndereco(url, { spawnImpl, env });
+  const electron = opcoes.electronPrevisto !== null && env.TCF_RAIO_SEM_VIDRO !== "1" && localizar({ env });
+  if (!electron) {
+    const comum = opcoes.electronPrevisto ? opcoes.entradaReserva() : url;
+    return comum ? abrirJanelaComum(comum, opcoes) : undefined;
+  }
+  return abrirJanelaVidro(url, electron, { ...opcoes, spawnImpl, env });
+}
+
+function abrirJanelaVidro(url, electron, opcoes) {
+  const { spawnImpl, env, registrarPid, entradaReserva, aoFecharVidro } = opcoes;
+  const raiz = pastaRaio(env);
+  const programa = w.join(raiz, "programa");
+  const args = ["--user-data-dir=" + w.join(raiz, PERFIL_VIDRO), w.join(programa, "janela-vidro", "painel.cjs"), url];
+  // A primeira entrada pode já ter sido consumida. A página encerrada não abre uma reserva.
+  const abrirReserva = () => {
+    const reserva = entradaReserva ? entradaReserva() : url;
+    return reserva ? abrirJanelaComum(reserva, opcoes) : undefined;
+  };
+  let filho;
+  try {
+    filho = spawnImpl(electron, args, { stdio: "ignore", detached: true, windowsHide: false,
+      env: { ...env, TCF_JANELA_VIDRO_ICONE: w.join(programa, "logo.png"),
+        TCF_JANELA_VIDRO_PAGINA_PID: String(process.pid), TCF_JANELA_VIDRO_GERENCIADA: "1" } });
+  } catch { return abrirReserva(); }
+
+  const registro = { pid: filho.pid, arquivo: PID_DA_JANELA, vidro: true };
+  function terminou(codigo, sinal) {
+    if (!registro.vidro) return; // error pode ser seguido de exit.
+    registro.vidro = false;
+    registro.pid = undefined;
+    if (codigo === 0 && !sinal) return aoFecharVidro?.();
+    try { registro.pid = abrirReserva()?.pid; }
+    catch { aoFecharVidro?.(); }
+  }
+  filho.once("error", terminou);
+  filho.once("exit", terminou);
+  filho.unref();
+  if (filho.pid) {
+    try { registrarPid?.(filho.pid); }
+    catch (erro) { registro.vidro = false; filho.kill(); throw erro; }
+    try { trazerParaFrente(filho.pid, { spawnImpl, env }); } catch {}
+  }
+  return registro;
+}
+
+function abrirJanelaComum(url, { spawnImpl = spawn, env = process.env, existe = existsSync, registrarPid } = {}) {
   const pastas = [env["ProgramFiles(x86)"], env.ProgramFiles, env.LOCALAPPDATA].filter((p) => typeof p === "string" && /^[A-Z]:\\/i.test(p));
   const candidatos = [];
   for (const base of pastas) candidatos.push(w.join(base, "Microsoft", "Edge", "Application", "msedge.exe"));
@@ -683,13 +1227,17 @@ export function abrirJanela(url, { spawnImpl = spawn, env = process.env, existe 
   if (!programa) return abrirEndereco(url, { spawnImpl, env });
   // Perfil próprio: a janela é um processo só do TCF Raio (dá para trazer para a frente e fechar
   // depois), sem as perguntas e extensões do navegador da pessoa.
+  // A janela nasce pela entrada HTTP do próprio programa. Nascer por arquivo local foi provado na
+  // VM em 15/12/2026 e ficou pior (branco igual, caminho do arquivo no título, «Translate» do Edge).
+  const app = new URL(url).href;
   const child = spawnImpl(
     programa,
-    ["--app=" + endereco.href, "--window-size=900,660", "--user-data-dir=" + w.join(pastaRaio(env), PERFIL_DA_JANELA), "--no-first-run", "--no-default-browser-check", "--disable-features=Translate"],
+    ["--app=" + app, "--window-name=TCF Raio", "--force-dark-mode", "--window-size=900,660", "--user-data-dir=" + w.join(pastaRaio(env), PERFIL_DA_JANELA), "--no-first-run", "--no-default-browser-check", "--disable-features=Translate,TranslateUI,msEdgeTranslate"],
     { stdio: "ignore", detached: true, windowsHide: false },
   );
   child.on("error", () => abrirEndereco(url, { spawnImpl, env }));
   child.unref();
+  if (child.pid) { try { registrarPid?.(child.pid); } catch {} }
   trazerParaFrente(child.pid, { spawnImpl, env });
   return Number.isSafeInteger(child.pid) && child.pid > 0 ? { pid: child.pid, arquivo: PID_DA_JANELA } : undefined;
 }
@@ -750,6 +1298,53 @@ export function tentarBaixarNavegador({ programa, spawnImpl = spawn, env = proce
 }
 
 /**
+ * Inicia o agente manualmente pelo lançador instalado na pasta do programa (wscript.exe + lancar.vbs,
+ * sem --segundo-plano). Só deve ser chamado quando o agente não está rodando: lancar.vbs sem
+ * argumentos e com o agente já vivo abre apenas a janela de configurações.
+ */
+export function iniciarAgente({ programa, spawnImpl = spawn, env = process.env, lstatSyncImpl = lstatSync } = {}) {
+  let pasta = programa;
+  if (pasta === undefined) {
+    pasta = path.dirname(fileURLToPath(import.meta.url));
+    try {
+      const info = lstatSyncImpl(path.join(pasta, "lancar.vbs"));
+      if (!info.isFile() || info.isSymbolicLink?.()) pasta = undefined;
+    } catch {
+      pasta = undefined;
+    }
+    if (!pasta && env?.LOCALAPPDATA) {
+      try {
+        pasta = w.join(pastaRaio(env), "programa");
+      } catch {
+        return false;
+      }
+    }
+  }
+  if (typeof pasta !== "string" || !pasta || pasta.includes("\0")) return false;
+  const script = path.join(pasta, "lancar.vbs");
+  let info;
+  try {
+    info = lstatSyncImpl(script);
+  } catch {
+    return false;
+  }
+  if (!info.isFile() || info.isSymbolicLink?.()) return false;
+  let child;
+  try {
+    child = spawnImpl(w.join(sistema32(env), "wscript.exe"), [script], {
+      stdio: "ignore",
+      detached: true,
+      windowsHide: true,
+    });
+  } catch {
+    return false;
+  }
+  child?.on?.("error", () => {});
+  child?.unref?.();
+  return true;
+}
+
+/**
  * Abre o navegador do TCF Raio (Chromium de código aberto, ao lado do programa, com perfil próprio)
  * já com a extensão carregada, no ChatGPT, e traz a janela para a frente. Devolve false quando o Chromium ou a
  * extensão não estão neste computador: quem chamou explica o que fazer.
@@ -758,7 +1353,14 @@ export function tentarBaixarNavegador({ programa, spawnImpl = spawn, env = proce
 // O lstat do Node reconhece links e junções no Windows, inclusive nos pais.
 // Outros tipos de reparse point e trocas concorrentes do caminho não têm garantia aqui.
 export function gravarProgramaWindows({ extensao, publicKey, abertura }) {
-  return gravarProgramaNaExtensao({ extensao, publicKey, abertura });
+  let porta;
+  try {
+    const arquivo = w.join(pastaRaio(process.env), "estado", "navegador", "daemon.json");
+    const info = lstatSync(arquivo);
+    if (info.isFile() && !info.isSymbolicLink() && info.size < 16384)
+      porta = JSON.parse(readFileSync(arquivo, "utf8")).port;
+  } catch { /* sem pista, procurar nas portas da sessão */ }
+  return gravarProgramaNaExtensao({ extensao, publicKey, abertura, porta });
 }
 
 export function gravarConfiguracaoNavegador({ extensao, tarefa, gravar = gravarConfiguracaoNaExtensao }) {
@@ -864,8 +1466,7 @@ export async function mesmoUsuarioDaConexao(socket, options = {}) {
   try {
     const sid = await sidAtual(options);
     if (!sid) return false;
-    const script = "& { param([int]$localPort,[int]$remotePort) $ErrorActionPreference='Stop'; $c=@(Get-NetTCPConnection -LocalAddress 127.0.0.1 -RemoteAddress 127.0.0.1 -LocalPort $localPort -RemotePort $remotePort -State Established); if($c.Count -ne 1){exit 1}; $p=Get-CimInstance Win32_Process -Filter ('ProcessId='+$c[0].OwningProcess); $o=$p | Invoke-CimMethod -MethodName GetOwnerSid; if($o.ReturnValue -ne 0){exit 1}; $o.Sid }";
-    const owner = await consultar(script, [String(socket.remotePort),String(socket.localPort)], options);
+    const owner = await consultar("sistema-windows.ps1", ["dono-conexao", String(socket.remotePort), String(socket.localPort)], options);
     return SID.test(owner) && owner === sid;
   } catch { return false; }
 }
@@ -898,8 +1499,7 @@ function argumentosWindows(texto) {
 export async function linhaDeComandoDoPid(pid, options = {}) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return [];
   try {
-    const script = "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-CimInstance Win32_Process -Filter \"ProcessId=" + pid + "\").CommandLine | ConvertTo-Json -Compress";
-    const text = JSON.parse(await consultar(script, [], options));
+    const text = JSON.parse(await consultar("sistema-windows.ps1", ["linha-processo", String(pid)], options));
     return typeof text === "string" ? argumentosWindows(text) : [];
   } catch { return []; }
 }

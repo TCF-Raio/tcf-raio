@@ -18,7 +18,9 @@ export const PAGE_LOCK_FILE = "permissoes-aberta.json";
 export const PAGE_LOCK_MAX_AGE_MS = 20 * 60_000;
 export const MAX_FOLDERS = 50;
 const MAX_BYTES = 64 * 1024;
-export const WHERE = "O titular pode mudar isso em «TCF Raio — Configurações», no menu deste computador.";
+// Onde liberar, com o caminho exato na janela: o ChatGPT repete isso para a pessoa.
+const liberar = (onde) => "Para liberar: o titular abre «TCF Raio — Configurações» no menu deste computador, " + onde + " (vale na hora) e pede de novo aqui.";
+export const WHERE = liberar("muda essa opção");
 
 export const FULL = Object.freeze({ pastas: null, somenteLeitura: false, terminal: true, navegador: true, ilegivel: false });
 /** The default in force with no file on `camada`: FULL on Linux, terminal off on Windows. */
@@ -163,6 +165,9 @@ const alive = (pid) => {
 /** Whether `pid` is a permissions page of this program (and not a reused number). */
 async function isPermissionsPage(pid) {
   const args = await sistema.linhaDeComandoDoPid(pid);
+  // No Mac o ps devolve a linha inteira num item só (os caminhos têm espaço: «Application
+  // Support»), então ali a prova é o programa seguido de --permissoes na mesma linha.
+  if (sistema.nome === "mac") return args.length === 1 && /\/(?:desktop|pagina-permissoes)\.mjs --permissoes(?: |$)/.test(args[0]);
   return args.includes("--permissoes") && args.some((arg) => /(?:desktop|pagina-permissoes)\.mjs$/.test(arg));
 }
 
@@ -323,21 +328,22 @@ export const refusal = {
   unproven:
     "O TCF Raio não encontrou a pasta interna deste computador com o vínculo (ou ela não é do usuário), então não sabe onde estão as permissões e, por segurança, não faz nada. Abra o TCF Raio pelo menu do computador para vincular de novo. " + WHERE,
   unreadable: "O arquivo de permissões deste computador está ilegível; por segurança o TCF Raio não faz nada até o titular abrir «TCF Raio — Configurações» no menu do computador e salvar de novo.",
-  readOnly: "As permissões deste computador são somente leitura: o TCF Raio vê e lê, mas não altera nada. " + WHERE,
+  readOnly: "As permissões deste computador são somente leitura: o TCF Raio vê e lê, mas não altera nada. " + liberar("vai em Arquivos e desliga «Somente leitura»"),
   outside: (path, pastas) =>
     "As permissões deste computador liberam ao TCF Raio só " +
     (pastas.length === 1 ? "esta pasta: " : "estas pastas: ") +
     pastas.join(", ") +
-    ". Fica fora delas: " + path + ". " + WHERE,
+    ". Fica fora delas: " + path + ". " + liberar("vai em Arquivos e adiciona a pasta, ou escolhe «O computador inteiro»"),
   terminal: (rules) =>
     (rules.somenteLeitura
       ? "O terminal está desligado porque as permissões deste computador são somente leitura. "
       : rules.pastas
         ? "O terminal está desligado porque as permissões deste computador liberam só algumas pastas, e um comando de terminal alcança o computador inteiro. "
-        : "O terminal está desligado nas permissões deste computador. ") + WHERE,
-  browser: "O controle do navegador está desligado nas permissões deste computador. " + WHERE,
+        : "O terminal está desligado nas permissões deste computador. ") +
+    liberar(rules.somenteLeitura || rules.pastas ? "vai em Arquivos, escolhe «O computador inteiro» sem «Somente leitura» e depois liga o Terminal" : "vai em Terminal e liga «Rodar comandos no terminal»"),
+  browser: "O controle do navegador está desligado nas permissões deste computador. " + liberar("vai em Navegador e liga «Usar o Chrome pela extensão TCF Raio»"),
   runsByItself: (path) =>
-    "Com o terminal desligado, o TCF Raio não grava nos lugares que o computador ou um programa costumam rodar sozinhos: pastas ocultas (como .config, .vscode e .github), arquivos ocultos da pasta pessoal, arquivos de início do terminal e da sessão (como .bashrc e .profile) em qualquer pasta, a pasta .git dos repositórios, .envrc, .npmrc, *.pth e arquivos marcados como executáveis. Seria um jeito de rodar comandos sem o terminal. Fica recusado: " + path + ". Para gravar aí, o titular pode ligar o terminal (só vale com o computador inteiro liberado e sem somente leitura; com ele ligado, o ChatGPT alcança tudo o que o usuário alcança). " + WHERE,
+    "Com o terminal desligado, o TCF Raio não grava nos lugares que o computador ou um programa costumam rodar sozinhos: pastas ocultas (como .config, .vscode e .github), arquivos ocultos da pasta pessoal, arquivos de início do terminal e da sessão (como .bashrc e .profile) em qualquer pasta, a pasta .git dos repositórios, .envrc, .npmrc, *.pth e arquivos marcados como executáveis. Seria um jeito de rodar comandos sem o terminal. Fica recusado: " + path + ". Para gravar aí, o titular pode ligar o terminal (só vale com o computador inteiro liberado e sem somente leitura; com ele ligado, o ChatGPT alcança tudo o que o usuário alcança). " + liberar("vai em Terminal e liga «Rodar comandos no terminal»"),
   pageOpen: "As configurações do TCF Raio estão abertas neste computador, e enquanto estiverem abertas o navegador fica parado. Peça ao titular para fechar a janela de configurações e tente de novo.",
   pageOpened: "O titular abriu as configurações do TCF Raio e a ação do navegador foi interrompida. O que já tinha sido feito na página continua feito. O navegador fica parado até a janela de configurações ser fechada; depois, confira com snapshot antes de repetir.",
 };

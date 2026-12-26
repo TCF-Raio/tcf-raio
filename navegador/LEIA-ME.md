@@ -1,6 +1,7 @@
 # Componente de navegador do TCF Raio
 
-Dá ao ChatGPT, pelo TCF Raio, o controle do Chrome do usuário em abas próprias: cursor visível,
+É opcional. O plugin oficial de arquivos funciona sem esta extensão.
+Para integrações que autorizam o navegador, permite controlar o Chrome em abas próprias com cursor visível,
 cliques, digitação, rolagem, grupo de abas «TCF Raio», parar e retomar pela extensão.
 
 ## De onde vem
@@ -17,7 +18,7 @@ identificador de extensão e portas próprios, para as duas coisas conviverem na
 - **Nome e marca:** extensão «TCF Raio Navegador», logo do TCF, cursor amarelo com o rótulo
   «TCF Raio», janela da extensão em português.
 - **Identidade própria:** chave pública e ID de extensão do TCF; produto `tcfraio` no protocolo
-  local; portas 19710–19712 (o original usa 9010–9012); pasta de estado própria. A extensão do
+  local, portas 19710–19712 e, no Windows, até 19721. Pasta de estado própria. A extensão do
   TCF só fala com o TCF, e a do Browser MCP não conecta no TCF.
 - **Sem a sondagem da porta antiga (9009)** do Browser MCP 0.1.x, que o TCF nunca teve.
 - **Regras de arquivos do TCF** (`packages/mcp/src/thin/files.ts`): `upload`, `download`, `pdf` e
@@ -55,9 +56,43 @@ identificador de extensão e portas próprios, para as duas coisas conviverem na
   texto, se algum passo chegou a rodar (cobrança).
 - **Mensagens para o modelo** sem citar o pacote `@browsermcp/mcp`: falam do TCF Raio e apontam a
   página de ajuda do TCF.
+- **Identificação no Windows (candidata 0.4.31 com extensão 2.3.1).** O agente busca a
+  primeira porta livre de 19710 a 19721. O navegador próprio recebe a pista em
+  `tcf-programa.json`. A loja consulta `br.com.tcfraio.navegador` após a permissão opcional
+  `nativeMessaging`. O auxiliar lê o estado local e só responde com a porta ou a chave
+  pública. Uma pista ausente ou desatualizada não impede a busca limitada.
+- **Primeiro vínculo.** A extensão exige assinatura específica do Windows, chave esperada,
+  código de seis dígitos e clique em **Sim, é o meu computador**. Em cada reconexão o
+  agente verifica novamente o usuário e a sessão. Veja [compatibilidade e ensaio](../docs/NAVEGADOR.md).
+- **«Todos os sites» (opcional):** confirmação em dois passos na página da extensão; vale só para
+  sites da internet; as negativas continuam valendo; endereços deste computador e da rede interna
+  continuam perguntando, e um site que conecta num deles é solto na hora em que isso aparece. Os
+  limites estão em `docs/NAVEGADOR.md`.
+- **A mensagem seguinte continua na mesma aba (componente 2.5.1, 09/12/2026, desenho menor):** o
+  programa manda ao componente uma chave por vínculo (`TCF_NAVEGADOR_CONTINUIDADE`, serviço + aparelho;
+  vínculo novo = chave nova). Para cada chave o
+  daemon guarda a «aba de trabalho», em memória e em `continuidade.json` na pasta do componente (relido
+  quando o daemon sobe). Regra única: toda chamada da chave TIRA o que estava guardado (memória e disco;
+  se o disco não deixa, a chamada é recusada antes de qualquer passo) e só uma chamada que termina
+  LIMPA grava de novo (sessão viva, nenhum passo falhou, nenhum passo deixado rodando ou ainda sem fim,
+  nenhum diálogo aberto, e sem `browser use` apontando para outro navegador): em qualquer dúvida não
+  sobra nada, e a próxima abre aba nova como antes. Quando a pessoa arrasta uma aba para o grupo, nada
+  é retomado até a próxima chamada limpa. Uma
+  sessão nova (o programa reinicia o processo do componente em vários casos) continua na aba de
+  trabalho na primeira chamada admitida, só depois de conferir no estado de agora: a aba existe, está no
+  grupo do app, não está fixada, o site está permitido (a extensão informa o endereço inteiro), o
+  navegador está utilizável e ninguém mais está nela (outra sessão viva, passo, anexo, soltura); de outra
+  execução do daemon, pelo ID do Chrome no mesmo perfil (resumo da identidade estável), mesma janela e
+  mesmo site, e só se houver exatamente uma. `goto <url>`/`tab new <url>` com o endereço em que a aba
+  ATUAL já está (pela própria página) ficam nela, sem recarregar; outra aba nunca é escolhida pelo
+  endereço. Toda chamada de uma chave passa por uma fila só; a sessão encerrada passa a vez na hora.
+  `tab close` continua só para o que a própria sessão abriu. Só `packages/mcp` muda: a extensão é a
+  mesma.
+- **Dois sabores no build:** o desktop (pacotes, com `key` e a ligação por arquivo do programa) e o
+  da loja (`TCF_STORE_BUILD=1`, sem `key` e sem nada do programa).
 
-Nada mais foi alterado: a conexão local, o pareamento com código de seis dígitos, o relay do
-`chrome.debugger`, os grupos de abas e o motor de comandos são os do original.
+Nada mais foi alterado: a conexão local assinada, o pareamento com código de seis dígitos (agora a
+reserva), o relay do `chrome.debugger`, os grupos de abas e o motor de comandos são os do original.
 
 ## Como o TCF usa
 
@@ -68,15 +103,17 @@ pelo mesmo caminho.
   por stdio; esse processo sobe um daemon local.
 - O daemon e a extensão conversam só por `127.0.0.1`. Nenhuma aba, cookie ou página vai para o
   servidor do TCF por este caminho: volta apenas o texto que cada comando imprime.
-- Na primeira vez, o usuário clica em **Permitir** na extensão depois de conferir o código de seis
-  dígitos, que é o mesmo que a resposta da ferramenta informa.
-- O estado fica em `~/.local/state/tcf-cloud-desktop/navegador` (pasta interna, recusada pelas
-  ferramentas de arquivo).
+- No Windows o primeiro vínculo exige a conferência dos seis dígitos. O auxiliar da
+  loja só localiza e identifica o agente. O arquivo do navegador próprio também exige
+  prova de abertura. Sem prova suficiente, reconecte ou atualize o programa e a extensão.
+- O estado fica em `%LOCALAPPDATA%\TCF Raio\estado\navegador` no Windows e em
+  `~/.local/state/tcf-cloud-desktop/navegador` no Linux. Nunca distribua o estado local.
 
 ## Compilar e provar
 
 ```sh
-scripts/build-navegador.sh          # gera dist/navegador (precisa de Node 24 só para compilar)
+scripts/build-navegador.sh          # gera dist/navegador (Node 24 só para compilar): extensao/ (sabor
+                                    # desktop) e tcf-raio-navegador-loja.zip (sabor loja)
 TCF_NAVEGADOR_FONTE=dist/navegador-fonte \
 TCF_PROVA_EXTENSAO=dist/navegador/extensao \
 TCF_PROVA_SERVIDOR=dist/navegador/servidor/index.js \
@@ -90,5 +127,55 @@ TCF_PROVA_SERVIDOR=dist/navegador/servidor/index.js \
   quando outra aba está na frente; cliques, digitação e leitura não dependem disso.
 - Download iniciado por um site é salvo pelo próprio Chrome na pasta de downloads dele; a extensão
   não consegue bloqueá-lo, e as regras de arquivos do TCF não o alcançam.
-- A versão da extensão segue a numeração do original, para a compatibilidade entre extensão e
-  daemon continuar valendo como lá.
+- No Windows, se a política da empresa bloquear o auxiliar, a extensão da loja permanece
+  desconectada. Solicite a revisão da política ao administrador. A versão 2.3.1 requer o
+  agente atualizado com prova de sessão.
+- A aba de trabalho não volta quando o Chrome a descarregou para poupar memória e ela ainda está
+  descarregada no momento da mensagem (a extensão não a informa), nem depois de reiniciar o Chrome (o
+  grupo restaurado vira grupo comum e a próxima aba do agente cria outro grupo). As duas só a extensão
+  resolveria; nesses casos a mensagem abre uma aba nova, como antes.
+
+## Como o `tcf.patch` é gerado
+
+No clone de trabalho do componente (histórico que parte do commit de `ORIGEM`):
+
+```sh
+git -C <clone> diff --binary <commit de ORIGEM> <topo> -- . \
+  ':!RELATORIO-*' ':!TESTES-*' ':!custo.log' ':!.serena' > navegador/tcf.patch
+```
+
+08/12/2026: topo `2834c8fd2d9a1c4344df53dc88918abe77bdef0e` (ramo `ligacao-nativa-227`, extensão 2.2.7).
+09/12/2026: topo `c738567` (ramo `janela2-daemon`, sobre `8a566c9` = o mesmo componente da 0.4.16 com
+a extensão 2.2.7 da loja; só `packages/mcp` muda, componente 2.5.1). Antes deste, o `tcf.patch` da 0.4.16
+correspondia a `8a566c9` (o texto de 08/12 acima cita o topo anterior).
+
+## Manutenção da descoberta no Windows
+
+O contrato de portas fica em `packages/protocol/src/index.ts` no patch. Mantenha o intervalo
+sincronizado com a validação de portas em `apps/agent/navegador-nativo.mjs` e
+`apps/agent/sistema/perfil-navegador.mjs`. O registro local por usuário pode ficar obsoleto.
+A assinatura da sessão, o SID e a conexão TCP sempre prevalecem.
+
+O verificador em `windows-peer.ts` mantém um PowerShell sem perfil por até 30 s ocioso.
+Cada pedido identifica um socket e confere o PID na ponta inversa antes e depois da consulta
+do SID e da sessão. Há até 16 pedidos pendentes. O excesso é recusado. Um prazo de 8 s
+vencido ou uma resposta inválida encerra o processo e recusa a fila restante.
+A próxima tentativa inicia outro processo. Não há cache de autorização.
+
+Para reproduzir, use um clone descartável no commit de `ORIGEM`. Aplique o patch e rode
+`pnpm install --frozen-lockfile`, `pnpm typecheck` e os testes de descoberta e do relay.
+Ao atualizar o patch, inclua módulos novos no índice descartável e use `git diff --cached --binary HEAD`.
+Valide com `scripts/build-navegador.sh` em diretório próprio do script. Confira os dois
+manifestos e a ausência de arquivos locais no ZIP. Não aponte o script para uma árvore de trabalho.
+
+### Ensaio de conexão da candidata
+
+Com Node 24 e Chromium do Playwright no Linux, rode `pnpm smoke` na cópia
+do motor com o patch aplicado. O perfil é descartável e o acesso de rede é
+restrito ao teste. A porta legada está desativada. Uma resposta de protocolo
+incompatível deve ser recusada antes do WebSocket. O daemon atual deve chegar
+à confirmação, com comando bloqueado. Exija saída zero e PASS. Esse ensaio
+termina antes do clique humano. O ensaio original `smoke:upstream` da extensão
+pressupõe servidor 0.1.x e telas do projeto de origem. Não valida o TCF.
+Na VM valide em separado as duas variantes, a permissão local na loja e a
+recuperação do agente após saturação, sem reaproveitar prova entre conexões.

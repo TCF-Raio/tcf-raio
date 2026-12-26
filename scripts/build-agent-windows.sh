@@ -27,6 +27,12 @@ if [[ -z $origin ]] || ! node -e '
   echo 'Defina TCF_DESKTOP_AUTH_ORIGIN com a origem HTTPS, sem barra final.' >&2
   exit 1
 fi
+# Esta candidata unificada aceita a origem oficial ou um laboratório .test explícito.
+if [[ $origin != https://tcfraio.com.br && ( ${TCF_TESTE_MULTIPLATAFORMA:-} != 1 || ! $origin =~ ^https://[a-zA-Z0-9.-]+[.]test(:[0-9]+)?$ ) ]]; then
+  echo 'Origem não aprovada para o pacote unificado.' >&2
+  exit 1
+fi
+version=$(node "$repo/scripts/versao-agente.mjs")
 [[ $(node -p 'process.versions.node.split(".")[0]') == 22 ]] || { echo 'Use Node 22 para gerar o bundle.' >&2; exit 1; }
 for tool in unzip zip sha256sum; do command -v "$tool" >/dev/null || { echo "Falta ferramenta local: $tool" >&2; exit 1; }; done
 [[ -x "$repo/node_modules/.bin/esbuild" ]] || { echo 'Falta esbuild local (nenhum pacote sera instalado).' >&2; exit 1; }
@@ -62,29 +68,43 @@ for(const member of ['node.exe','LICENSE']) if(entries.filter(v=>v===roots[0]+'/
 console.log(roots[0]);
 MEMBERS
 )
-mkdir -p "$stage/pacote/programa"
+mkdir -p "$stage/pacote/programa/janela-vidro"
+install -m 644 "$repo/apps/agent/janela-vidro/"{painel,preload}.cjs "$stage/pacote/programa/janela-vidro/"
 if [[ -n $chromium_revision ]]; then
   printf '{"revisao":"%s","sha256":"%s"}\n' "$chromium_revision" "$chromium_sha256" > "$stage/pacote/programa/chromium.json"
 fi
 unzip -p "$input" "$root/node.exe" > "$stage/pacote/programa/node.exe"
 unzip -p "$input" "$root/LICENSE" > "$stage/pacote/programa/LICENSE-node"
 node -e 'const b=require("node:fs").readFileSync(process.argv[1]);if(b[0]!==77 || b[1]!==90) {require("node:fs").writeSync(2,"Runtime sem cabecalho MZ.\n");process.exit(1)}' "$stage/pacote/programa/node.exe"
+# O node.exe embutido precisa da troca de chaves pós-quântica (OpenSSL 3.5+), lida no próprio binário.
+node "$repo/scripts/conferir-openssl-pq.mjs" "$stage/pacote/programa/node.exe" || exit 1
 cd "$repo"
-version=$(node --input-type=module -e 'import{readFileSync}from"node:fs"; const v=readFileSync("apps/agent/agent.mjs","utf8").match(/^export const VERSION = "(\d+\.\d+\.\d+)";/m)?.[1]; if(!v)process.exit(1);console.log(v)')
 node_modules/.bin/esbuild apps/agent/desktop.mjs --bundle --platform=node --target=node22 --format=esm --outfile="$stage/pacote/programa/desktop.mjs" --banner:js='import { createRequire } from "node:module";const require=createRequire(import.meta.url);' --external:bufferutil --external:utf-8-validate
 node_modules/.bin/esbuild apps/agent/codigo-worker.mjs --bundle --platform=node --target=node22 --format=esm --outfile="$stage/pacote/programa/codigo-worker.mjs" --banner:js='import { createRequire } from "node:module";const require=createRequire(import.meta.url);'
+# Auxiliar nativo da extensão «TCF Raio Navegador» (Native Messaging): só usa o Node. O Chrome
+# chama o .bat pelo manifesto (caminho relativo a ele); o instalar.ps1 grava a chave do HKCU.
+node_modules/.bin/esbuild apps/agent/navegador-nativo.mjs --bundle --platform=node --target=node22 --format=esm --outfile="$stage/pacote/programa/navegador-nativo.mjs"
+install -m 644 scripts/windows/br.com.tcfraio.navegador.json "$stage/pacote/programa/br.com.tcfraio.navegador.json"
+# O cmd.exe lê o .bat na página de código do console: CRLF e SEM BOM. Um BOM viraria parte do
+# «@echo off», o eco ficaria ligado e as linhas iriam para a saída que o Chrome lê.
+node -e 'const f=require("node:fs"),[,a,b]=process.argv;f.writeFileSync(b,f.readFileSync(a,"utf8").replace(/^\ufeff/,"").replace(/\r?\n/g,"\r\n"))' scripts/windows/tcf-raio-navegador-nativo.bat "$stage/pacote/programa/tcf-raio-navegador-nativo.bat"
 install -m 644 node_modules/ws/LICENSE "$stage/pacote/programa/LICENSE-ws"
 install -m 644 node_modules/jose/LICENSE.md "$stage/pacote/programa/LICENSE-jose"
-install -m 644 apps/web/public/logo.png "$stage/pacote/programa/logo.png"
-install -m 644 apps/web/public/fontes/geist-latin.woff2 "$stage/pacote/programa/geist-latin.woff2"
-install -m 644 apps/web/public/fontes/OFL-Geist.txt "$stage/pacote/programa/OFL-Geist.txt"
-install -m 644 apps/web/public/icone-chatgpt.png "$stage/pacote/programa/icone-chatgpt.png"
-# Ícone dos atalhos (o raio da marca; gerado de apps/web/public/logo.png).
+install -m 644 recursos/logo.png "$stage/pacote/programa/logo.png"
+install -m 644 recursos/fontes/geist-latin.woff2 "$stage/pacote/programa/geist-latin.woff2"
+install -m 644 recursos/fontes/OFL-Geist.txt "$stage/pacote/programa/OFL-Geist.txt"
+install -m 644 "scripts/windows/TCF Raio.html" "$stage/pacote/programa/TCF Raio.html"
+# Ícone dos atalhos e da página de abertura (gerado de recursos/logo.png).
 install -m 644 scripts/windows/tcf-raio.ico "$stage/pacote/programa/tcf-raio.ico"
 install -m 644 scripts/windows/lancar.vbs "$stage/pacote/programa/lancar.vbs"
+install -m 644 scripts/windows/sistema-windows.ps1 "$stage/pacote/programa/sistema-windows.ps1"
+install -m 644 scripts/windows/agente-proteger-estado.ps1 "$stage/pacote/programa/agente-proteger-estado.ps1"
+install -m 644 scripts/windows/frente-janela.ps1 "$stage/pacote/programa/frente-janela.ps1"
 install -m 644 scripts/windows/proteger-estado.ps1 "$stage/pacote/programa/proteger-estado.ps1"
 # «Tentar de novo» executa este arquivo com -File, já na pasta do programa.
 install -m 644 scripts/windows/baixar-navegador.ps1 "$stage/pacote/programa/baixar-navegador.ps1"
+install -m 644 scripts/windows/vidro.json "$stage/pacote/programa/vidro.json"
+install -m 644 scripts/windows/baixar-vidro.ps1 "$stage/pacote/programa/baixar-vidro.ps1"
 printf '%s\n' "$version" > "$stage/pacote/programa/versao.txt"
 # Componente de navegador (scripts/build-navegador.sh), ao lado do agente em programa/navegador/.
 browser="${TCF_NAVEGADOR_COMPILADO:-$repo/dist/navegador}/servidor"
@@ -93,7 +113,7 @@ if [[ -f "$browser/index.js" && -f "$browser/daemon.js" && -d "$browser/node_mod
   cp -r "$browser/index.js" "$browser/daemon.js" "$browser/node_modules" "$stage/pacote/programa/navegador/"
   chmod -R u=rwX,go=rX "$stage/pacote/programa/navegador"
   install -m 644 "$browser/LICENSE-browsermcp" "$stage/pacote/programa/LICENSE-navegador-browsermcp"
-  install -m 644 "$browser/LEIA-ME-navegador.md" "$stage/pacote/programa/LEIA-ME-navegador.md"
+  install -m 644 "$repo/navegador/LEIA-ME.md" "$stage/pacote/programa/LEIA-ME-navegador.md"
   install -m 644 "$browser/node_modules/playwright-core/LICENSE" "$stage/pacote/programa/LICENSE-playwright-core"
   install -m 644 "$browser/node_modules/playwright-core/ThirdPartyNotices.txt" "$stage/pacote/programa/NOTICES-playwright-core.txt"
   echo 'Pacote com o componente de navegador.'
@@ -117,7 +137,7 @@ printf '%s\n' "$origin" > "$stage/pacote/programa/origin"
 # PS5.1 interpreta UTF-8 sem BOM como ANSI. Empacota scripts e texto com BOM + CRLF.
 node --input-type=module - "$stage/pacote" <<'TEXT'
 import{readFileSync,writeFileSync}from'node:fs';import{join}from'node:path';
-for(const name of ['instalar.ps1','desinstalar.ps1','seguranca-instalacao.ps1','programa/proteger-estado.ps1','programa/baixar-navegador.ps1','LEIA-ME.txt']) { const file=join(process.argv[2],name); writeFileSync(file,'\ufeff'+readFileSync(file,'utf8').replace(/^\ufeff/,'').replace(/\r?\n/g,'\r\n')); }
+for(const name of ['instalar.ps1','desinstalar.ps1','seguranca-instalacao.ps1','programa/sistema-windows.ps1','programa/agente-proteger-estado.ps1','programa/frente-janela.ps1','programa/proteger-estado.ps1','programa/baixar-navegador.ps1','programa/baixar-vidro.ps1','LEIA-ME.txt']) { const file=join(process.argv[2],name); writeFileSync(file,'\ufeff'+readFileSync(file,'utf8').replace(/^\ufeff/,'').replace(/\r?\n/g,'\r\n')); }
 TEXT
 outdir=${TCF_WINDOWS_OUTDIR:-"$repo/dist/windows"}
 mkdir -p "$outdir"

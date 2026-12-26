@@ -67,6 +67,36 @@ export async function deviceLoginUrl({ origin, device, privateKey, next = "/pain
   return url.href;
 }
 
+/**
+ * Tira este computador da conta (POST /pair/revoke): prova EdDSA de 2 minutos e de uso único
+ * (jti novo a cada chamada), assinada com a chave do vínculo. Devolve o status HTTP, se o serviço
+ * confirmou ({"revoked":true}) e o código de erro dele.
+ */
+export async function revokeDevice({ origin, device, privateKey, send = fetch }) {
+  const endpoint = origin + "/pair/revoke";
+  const iat = Math.floor(Date.now() / 1000);
+  const proof = await new SignJWT({})
+    .setProtectedHeader({ alg: "EdDSA" })
+    .setIssuer(device)
+    .setAudience(endpoint)
+    .setIssuedAt(iat)
+    .setExpirationTime(iat + 120)
+    .setJti(randomUUID())
+    .sign(privateKey);
+  const response = await send(
+    new Request(endpoint, { method: "POST", headers: { "Content-Type": "application/jwt" }, body: proof }),
+  );
+  let result = null;
+  try {
+    result = await response.json();
+  } catch {}
+  return {
+    status: response.status,
+    revoked: response.status === 200 && result?.revoked === true,
+    code: typeof result?.error === "string" ? result.error.slice(0, 60) : undefined,
+  };
+}
+
 export async function getPairedDevice({ origin, keys, device, send = fetch }) {
   const endpoint = origin + "/pair/status";
   const proof = await new SignJWT({})

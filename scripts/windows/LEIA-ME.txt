@@ -7,8 +7,15 @@ No PowerShell, na pasta extraída, execute:
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\instalar.ps1
 O Bypass vale somente para esse processo de instalação. Não muda a política do
 Windows. Rode sem "Executar como administrador": instalador e agente recusam
-um token elevado. Não altera Defender ou UAC. O agente abre o
-navegador para vincular; depois conecte o app no ChatGPT pelo painel.
+um token elevado. Não altera Defender ou UAC. O programa abre a janela do vínculo.
+
+1. Clique em Ligar este computador. O navegador padrão recebe o código preenchido.
+Se necessário, entre na conta certa e use o código da janela como alternativa.
+2. Clique em Sim, ligar este computador no site. Volte pelo ícone do raio.
+3. Confira conta, computador e os quatro dígitos nas duas telas. Se coincidirem,
+clique em Permitir. Se houver diferença, clique em Cancelar e retome na conta certa.
+Aguarde a confirmação. Se a página perder a conexão, use Verificar novamente.
+Se o pedido vencer, gere um novo pela janela do TCF Raio.
 
 Instala em %LOCALAPPDATA%\TCF Raio\programa. A chave fica em estado, com ACL
 somente do SID deste usuário (DACL exclusiva, herança removida). O agente
@@ -25,14 +32,33 @@ O lançador VBS usa WScript.Shell.Run(..., 0): Node fica sem janela de console,
 sem ExecutionPolicy Bypass. Se a organização bloquear Windows Script Host,
 a abertura automática pode não funcionar. Há prevenção de duplicação por WMI;
 ela não substitui mutex atômico, nem há supervisor que reinicie após uma queda.
-O componente de navegador vai incluído em programa\navegador. Para o ChatGPT
-usar o Chrome, o Edge ou o Brave em abas do grupo "TCF Raio", instale a extensão
-TCF Raio Navegador (pelo botão na aba Navegador de "TCF Raio - Configuracoes" ou
-em https://tcfraio.com.br/navegador.html#instalar), confira o código de 6 dígitos
-na primeira vez e clique em Permitir. Com a extensão instalada e o Navegador
-ligado nas permissões, o botão "Configurar automaticamente" (aba "Conectar ao
-ChatGPT" das Configurações) preenche o plugin do TCF Raio no ChatGPT para você
-confirmar.
+
+Após vincular este computador, escolha as pastas e as permissões de arquivos.
+Se veio pelo plugin, volte à aba de autorização e atualize a lista de computadores.
+Se começou pelo site, clique em "Abrir TCF Raio no ChatGPT" ou use "Copiar link".
+Cole o link no navegador com o perfil e o espaço de trabalho corretos.
+https://chatgpt.com/plugins/plugin_asdk_app_6b16a9c5863c8191b183d14d44c2154a
+Confira o raio amarelo, a conta e o computador. Leia o acesso solicitado antes
+de conectar. Permita alterações somente se quiser criar, editar ou mover arquivos.
+Se a ficha já aparece conectada, use Verificar autorização de arquivos.
+Conta recriada e sem autorização? Reconecte apenas o plugin oficial na sua conta.
+Não remova o plugin personalizado nem altere o espaço de trabalho.
+Se não foi possível verificar, confira a internet antes de tentar de novo.
+Na ficha, use Testar no chat. No programa, escolha Preparar teste de leitura
+e envie o pedido no chat com o plugin oficial. Aguarde a busca nesta máquina.
+Abrir a ficha ou já ter um vínculo não confirma o teste.
+A busca precisa chegar em até dez minutos pela mesma autorização ainda ativa.
+Se a internet falhar, aguarde enquanto o programa confere de novo. Não reenvie.
+Se a conexão não for identificada, feche e reabra o TCF Raio, aguarde alguns
+minutos e prepare outro teste. Copie o nome sem mudar o texto.
+Se o perfil estiver errado, pare e use Copiar link no perfil correto. Se a
+busca ocorreu sem confirmação, verifique a conexão antes de gerar outro pedido.
+Um teste novo substitui o anterior. Não repita comandos de escrita.
+
+Navegador e extensão são opcionais e separados da conexão de arquivos.
+O componente vai em programa\navegador. Para usar a extensão
+TCF Raio Navegador com Chrome, Edge ou Brave, abra a aba
+Navegador das Configurações. Confira os seis dígitos antes de permitir.
 
 O navegador do TCF Raio usa Chromium, de código aberto, baixado do repositório oficial do Chromium, conferido por SHA256 e removido na desinstalação.
 
@@ -40,9 +66,17 @@ Desinstalar (mesmo usuário):
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\TCF Raio\desinstalar.ps1"
 Exige o manifesto programa\instalacao-tcf-raio.json da instalação e recusa
 links/junções antes de remover o agente, início automático, atalhos e a pasta
-inteira, inclusive a chave. Uma pasta homônima sem manifesto é preservada.
-Esse Bypass também vale só para a execução do desinstalador. Para apagar o vínculo
-no servidor, use também Revogar aparelho no painel.
+inteira, inclusive a chave. Sem o manifesto (instalação que parou no meio), a
+desinstalação não remove nada e diz o próximo passo: abrir o instalador, que
+completa a instalação mantendo a pasta estado (vínculo e permissões), e
+desinstalar depois. O instalador só segue sem o manifesto se a pasta tiver
+apenas nomes do TCF Raio, e nada do que ficou é apagado: a pasta estado (vínculo
+e permissões) fica e todo o resto (programa, navegador, perfis, capturas) vai para
+«TCF Raio - instalacao incompleta <data>», ao lado, com aviso. Com qualquer outro
+item, nada é mexido e a mensagem diz o caminho e o que fazer.
+Esse Bypass também vale só para a execução do desinstalador. A remoção tenta desvincular
+este dispositivo antes de apagar a chave. Se faltar confirmação, confira o painel
+e identifique o aparelho correto antes de qualquer revogação manual.
 
 Pacote sem assinatura Authenticode/MSIX. VM Windows real precisa validar vínculo,
 SID/ACL, PowerShell, tarefas de arquivo, reinício, revogação e desinstalação.

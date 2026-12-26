@@ -7,6 +7,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import { LIMITS } from "../../packages/protocol/files.mjs";
 import { cdTargets, checkCommand } from "./command-guard.mjs";
+import { prepararBashMac, orientarMac } from "./sistema/terminal-mac.mjs";
 import { sistema } from "./sistema/index.mjs";
 
 const KILL_GRACE_MS = 1500;
@@ -156,6 +157,7 @@ export async function runCommand({
   comando,
   cwd,
   home,
+  statePath,
   env = process.env,
   seconds = LIMITS.commandDefaultS,
   protectedPaths = [],
@@ -204,6 +206,7 @@ export async function runCommand({
     const blocked = (camada.checkCommand || checkCommand)(comando, { ...guard, isDirectory });
     if (blocked) deny(blocked.motivo);
   };
+  let prepared, abandoned = false;
   try {
     inspect();
     if (windows) {
@@ -224,10 +227,21 @@ export async function runCommand({
     }
     if (!windows && !launch) { hookExit(); pruneGroups(); }
     await prepare(() => gate?.());
+    if (!launch && camada.prepararShell) {
+      await prepare(async () => {
+        const temporary = await camada.prepararShell(comando, env, { statePath, signal: cancellation });
+        if (abandoned) await temporary.limpar?.();
+        else prepared = temporary;
+      });
+      // A criação do arquivo esperou I/O; confere de novo antes de executar.
+      await prepare(() => gate?.());
+    }
     cancellation?.throwIfAborted();
   } catch (error) {
+    abandoned = true;
+    await prepared?.limpar?.();
     if (!windows || !error.tempo_esgotado) throw error;
-    return { comando, pasta: cwd, codigo_saida: null, sinal: null, cancelado: false, tempo_esgotado: true,
+    return { comando, pasta: cwd, sistema: camada.nome, codigo_saida: null, sinal: null, cancelado: false, tempo_esgotado: true,
       encerramento_falhou: false, duracao_ms: Date.now() - preparationStarted, stdout: "", stderr: "", aviso: error.message };
   }
   if (launch) return launch();
@@ -235,115 +249,124 @@ export async function runCommand({
   const started = Date.now();
   const out = collector(LIMITS.stdoutBytes),
     err = collector(LIMITS.stderrBytes);
-  const { programa, argumentos } = camada.shell(comando, env);
-  const child = spawnImpl(programa, argumentos, {
-    cwd,
-    env: { ...env, HOME: home, PAGER: "cat", GIT_PAGER: "cat", SYSTEMD_PAGER: "" },
-    stdio: ["ignore", "pipe", "pipe"],
-    ...(windows ? { windowsHide: true } : { detached: true }),
-  });
-  if (!windows && child.pid) groups.add(child.pid);
-  child.stdout.on("data", (chunk) => out.push(chunk));
-  child.stderr.on("data", (chunk) => err.push(chunk));
-  const ended = (stream) =>
-    new Promise((resolve) => {
-      if (stream.readableEnded || stream.destroyed) return resolve();
-      stream.once("close", resolve);
-      stream.once("end", resolve);
-    });
-  let timedOut = false,
-    cancelled = false,
-    killTimer;
-  let killing, stopError;
-  let failStop, observedExit;
-  // Uma falha de encerramento ainda devolve os bytes recebidos. Também libera a
-  // espera se o PowerShell não sair; a incerteza é explícita no resultado.
-  const stopFailure = windows ? new Promise(resolve => { failStop = resolve; }) : null;
-  const group = (signal) => {
-    if (windows) {
-      const failedStop = () => {
-        stopError ||= new CommandError("O taskkill falhou; não foi possível encerrar a árvore do PowerShell. O comando pode continuar rodando; confira no Gerenciador de Tarefas.");
-        failStop({ code: null, signal: null });
-      };
-      killing ||= Promise.resolve().then(() => camada.encerrarArvore(child.pid, { execFileImpl, env })).then(ok => {
-        if (!ok) failedStop();
-      }, failedStop);
-      return;
-    }
-    try {
-      process.kill(-child.pid, signal);
-    } catch {}
-  };
-  const cancel = () => { cancelled = true; group("SIGKILL"); };
-  cancellation?.addEventListener("abort", cancel, { once: true });
-  if (cancellation?.aborted) cancel();
-  const timer = setTimeout(() => {
-    timedOut = true;
-    group("SIGTERM");
-    if (!windows) killTimer = setTimeout(() => group("SIGKILL"), KILL_GRACE_MS);
-  }, seconds * 1000);
-  let exit;
+  prepared ??= camada.shell(camada.nome === "mac" ? prepararBashMac(comando) : comando, env);
   try {
-    const exited = new Promise((resolve, reject) => {
-      child.once("error", reject);
-      child.once("exit", (code, signal) => resolve(observedExit = { code, signal }));
+    if (cancellation?.aborted) throw new CommandError("Comando cancelado antes de iniciar.");
+    if (windows && Date.now() >= deadline) throw new CommandError("Tempo limite ao preparar o comando.");
+    if (windows) seconds = Math.max(0.001, (deadline - Date.now()) / 1000);
+    const { programa, argumentos } = prepared;
+    const child = spawnImpl(programa, argumentos, {
+      cwd,
+      env: { ...env, HOME: home, PAGER: "cat", GIT_PAGER: "cat", SYSTEMD_PAGER: "" },
+      stdio: ["ignore", "pipe", "pipe"],
+      ...(windows ? { windowsHide: true } : { detached: true }),
     });
-    exit = windows ? await Promise.race([exited, stopFailure]) : await exited;
-  } catch (error) {
+    if (!windows && child.pid) groups.add(child.pid);
+    child.stdout.on("data", (chunk) => out.push(chunk));
+    child.stderr.on("data", (chunk) => err.push(chunk));
+    const ended = (stream) =>
+      new Promise((resolve) => {
+        if (stream.readableEnded || stream.destroyed) return resolve();
+        stream.once("close", resolve);
+        stream.once("end", resolve);
+      });
+    let timedOut = false,
+      cancelled = false,
+      killTimer;
+    let killing, stopError;
+    let failStop, observedExit;
+    // Uma falha de encerramento ainda devolve os bytes recebidos. Também libera a
+    // espera se o PowerShell não sair; a incerteza é explícita no resultado.
+    const stopFailure = windows ? new Promise(resolve => { failStop = resolve; }) : null;
+    const group = (signal) => {
+      if (windows) {
+        const failedStop = () => {
+          stopError ||= new CommandError("O taskkill falhou; não foi possível encerrar a árvore do PowerShell. O comando pode continuar rodando; confira no Gerenciador de Tarefas.");
+          failStop({ code: null, signal: null });
+        };
+        killing ||= Promise.resolve().then(() => camada.encerrarArvore(child.pid, { execFileImpl, env })).then(ok => {
+          if (!ok) failedStop();
+        }, failedStop);
+        return;
+      }
+      try {
+        process.kill(-child.pid, signal);
+      } catch {}
+    };
+    const cancel = () => { cancelled = true; group("SIGKILL"); };
+    cancellation?.addEventListener("abort", cancel, { once: true });
+    if (cancellation?.aborted) cancel();
+    const timer = setTimeout(() => {
+      timedOut = true;
+      group("SIGTERM");
+      if (!windows) killTimer = setTimeout(() => group("SIGKILL"), KILL_GRACE_MS);
+    }, seconds * 1000);
+    let exit;
+    try {
+      const exited = new Promise((resolve, reject) => {
+        child.once("error", reject);
+        child.once("exit", (code, signal) => resolve(observedExit = { code, signal }));
+      });
+      exit = windows ? await Promise.race([exited, stopFailure]) : await exited;
+    } catch (error) {
+      clearTimeout(timer);
+      cancellation?.removeEventListener("abort", cancel);
+      if (windows) { child.stdout.destroy(); child.stderr.destroy(); }
+      throw error;
+    }
     clearTimeout(timer);
     cancellation?.removeEventListener("abort", cancel);
-    if (windows) { child.stdout.destroy(); child.stderr.destroy(); }
-    throw error;
-  }
-  clearTimeout(timer);
-  cancellation?.removeEventListener("abort", cancel);
-  if (killing) await killing;
-  // Background processes may keep the pipes open: wait briefly, then stop reading.
-  const drained = Promise.all([ended(child.stdout), ended(child.stderr)]);
-  await Promise.race([drained, new Promise((r) => setTimeout(r, timedOut && !stopError ? KILL_GRACE_MS : DRAIN_MS))]);
-  // O exit pode chegar após a resposta do taskkill, enquanto drenamos a saída.
-  if (observedExit) exit = observedExit;
-  clearTimeout(killTimer);
-  if (timedOut) group("SIGKILL");
-  child.stdout.destroy();
-  child.stderr.destroy();
-  if (!windows) pruneGroups();
-  const build = (scale) => {
-    const o = out.result(Math.max(256, Math.floor(LIMITS.stdoutBytes * scale)));
-    const e = err.result(Math.max(256, Math.floor(LIMITS.stderrBytes * scale)));
-    return {
-      comando: comando.length > 500 ? comando.slice(0, 499) + "…" : comando,
-      pasta: cwd,
-      codigo_saida: stopError ? exit.code : timedOut || cancelled ? null : exit.code,
-      ...(windows ? { cancelado: cancelled, encerramento_falhou: Boolean(stopError) } : {}),
-      sinal: exit.signal ?? null,
-      tempo_esgotado: timedOut,
-      duracao_ms: Date.now() - started,
-      stdout: o.text,
-      stderr: e.text,
-      stdout_truncado: o.truncated,
-      stderr_truncado: e.truncated,
-      bytes_stdout: o.total,
-      bytes_stderr: e.total,
-      ...(stopError
-        ? { aviso: stopError.message }
-        : cancelled
-          ? { aviso: "Comando cancelado: PowerShell e sua árvore receberam taskkill /T /F. Serviços ou processos independentes podem continuar rodando; confira no Gerenciador de Tarefas." }
-          : timedOut
-        ? {
-            aviso: windows
-              ? "Tempo limite de " + seconds + " s atingido: PowerShell e sua árvore receberam taskkill /T /F. Serviços ou processos independentes podem continuar rodando; confira no Gerenciador de Tarefas."
-              : "Tempo limite de " + seconds + " s atingido: o comando e os subprocessos do mesmo grupo foram encerrados. " +
-              "Processos que se separaram do grupo (setsid, daemons, serviços iniciados pelo systemd) podem continuar rodando; confira com ps.",
-          }
-        : o.truncated || e.truncated
-          ? { aviso: "Saída grande: foram mantidos o começo e o fim." }
-          : {}),
+    if (killing) await killing;
+    // Background processes may keep the pipes open: wait briefly, then stop reading.
+    const drained = Promise.all([ended(child.stdout), ended(child.stderr)]);
+    await Promise.race([drained, new Promise((r) => setTimeout(r, timedOut && !stopError ? KILL_GRACE_MS : DRAIN_MS))]);
+    // O exit pode chegar após a resposta do taskkill, enquanto drenamos a saída.
+    if (observedExit) exit = observedExit;
+    clearTimeout(killTimer);
+    if (timedOut) group("SIGKILL");
+    child.stdout.destroy();
+    child.stderr.destroy();
+    if (!windows) pruneGroups();
+    const build = (scale) => {
+      const o = out.result(Math.max(256, Math.floor(LIMITS.stdoutBytes * scale)));
+      const e = err.result(Math.max(256, Math.floor(LIMITS.stderrBytes * scale)));
+      const orientacao = camada.nome === "mac" && exit.code !== 0 ? orientarMac(e.text) : "";
+      return {
+        comando: comando.length > 500 ? comando.slice(0, 499) + "…" : comando,
+        pasta: cwd,
+        sistema: camada.nome,
+        codigo_saida: stopError ? exit.code : timedOut || cancelled ? null : exit.code,
+        ...(windows ? { cancelado: cancelled, encerramento_falhou: Boolean(stopError) } : {}),
+        sinal: exit.signal ?? null,
+        tempo_esgotado: timedOut,
+        duracao_ms: Date.now() - started,
+        stdout: o.text,
+        stderr: e.text,
+        stdout_truncado: o.truncated,
+        stderr_truncado: e.truncated,
+        bytes_stdout: o.total,
+        bytes_stderr: e.total,
+        ...(stopError
+          ? { aviso: stopError.message }
+          : cancelled
+            ? { aviso: "Comando cancelado: PowerShell e sua árvore receberam taskkill /T /F. Serviços ou processos independentes podem continuar rodando; confira no Gerenciador de Tarefas." }
+            : timedOut
+          ? {
+              aviso: windows
+                ? "Tempo limite de " + seconds + " s atingido: PowerShell e sua árvore receberam taskkill /T /F. Serviços ou processos independentes podem continuar rodando; confira no Gerenciador de Tarefas."
+                : "Tempo limite de " + seconds + " s atingido: o comando e os subprocessos do mesmo grupo foram encerrados. " +
+                "Processos que se separaram do grupo (setsid, daemons, serviços iniciados pelo systemd) podem continuar rodando; confira com ps.",
+            }
+          : orientacao ? { aviso: orientacao }
+          : o.truncated || e.truncated
+            ? { aviso: "Saída grande: foram mantidos o começo e o fim." }
+            : {}),
+      };
     };
-  };
-  for (const scale of [1, 0.75, 0.5, 0.3, 0.15, 0.05, 0]) {
-    const result = build(scale);
-    if (Buffer.byteLength(JSON.stringify(result)) <= LIMITS.resultBytes) return result;
-  }
-  return build(0);
+    for (const scale of [1, 0.75, 0.5, 0.3, 0.15, 0.05, 0]) {
+      const result = build(scale);
+      if (Buffer.byteLength(JSON.stringify(result)) <= LIMITS.resultBytes) return result;
+    }
+    return build(0);
+  } finally { await prepared.limpar?.(); }
 }

@@ -11,8 +11,9 @@ export const SITE = "https://tcfraio.com.br";
 export const ORIGENS_RENOMEADAS = Object.freeze({ "https://tcf-cloud-web.vercel.app": SITE });
 // O endereço que o usuário cola no ChatGPT (o /mcp do relay).
 export const MCP_URL = "https://relay.tcfraio.com.br/mcp";
-// Página da extensão na Chrome Web Store, depois de publicada (até lá, a página de ajuda do site).
-export const EXTENSION_STORE_URL = null;
+// Página da extensão na Chrome Web Store (publicada em 04/12/2026). Em português, para os botões
+// baterem com as fotos do passo a passo («Usar no Chrome», «Adicionar extensão»).
+export const EXTENSION_STORE_URL = "https://chromewebstore.google.com/detail/tcf-raio-navegador/iioleahgjhiimbndaibfojkkbddpdloi?hl=pt-BR";
 // Página de Plugins do ChatGPT (onde se adiciona o servidor MCP personalizado; o «Modo desenvolvedor» saiu).
 export const CHATGPT_CONNECTORS_URL = "https://chatgpt.com/plugins";
 export const OPENAI_GUIDE_URL = "https://developers.openai.com/plugins/deploy/connect-chatgpt";

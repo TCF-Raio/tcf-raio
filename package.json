@@ -1,0 +1,17 @@
+{
+  "name": "tcf-raio-cliente",
+  "version": "0.4.36",
+  "private": true,
+  "license": "Elastic-2.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "jose": "6.2.18",
+    "ws": "8.21.0",
+    "typescript": "6.0.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

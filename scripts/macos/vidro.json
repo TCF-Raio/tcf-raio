@@ -1,0 +1,13 @@
+{
+  "versao": "38.8.6",
+  "x64": {
+    "url": "https://github.com/electron/electron/releases/download/v38.8.6/electron-v38.8.6-darwin-x64.zip",
+    "bytes": 116481935,
+    "sha256": "2262b4b9b2e321c86853cfbfd0dda4a0d1788b1763e44dc7ed9b67eeb2826682"
+  },
+  "arm64": {
+    "url": "https://github.com/electron/electron/releases/download/v38.8.6/electron-v38.8.6-darwin-arm64.zip",
+    "bytes": 111357589,
+    "sha256": "8a9238f83e440394f4165a3a48e67625d4d00b9d45b5264e9552c144960b7523"
+  }
+}

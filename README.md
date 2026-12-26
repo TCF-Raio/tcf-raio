@@ -22,12 +22,28 @@
 O **TCF Raio** liga a conversa comum do ChatGPT ao seu computador. Você pede no ChatGPT e ele organiza
 arquivos, programa, roda comandos e usa o navegador na sua máquina, com a sua permissão.
 
-Este repositório traz **tudo o que roda no seu computador**: o programa, os instaladores e a extensão
-do navegador. Assim você pode ler antes de instalar.
+## Cliente Windows 0.4.36
+
+Confira o [código do programa](apps/agent/agent.mjs), a [janela do aplicativo](apps/agent/janela-vidro/), o [instalador](scripts/windows/instalador-exe/) e o [componente do navegador](navegador/). O código do cliente é público sob a [Elastic License 2.0](LICENSE). Os componentes de terceiros mantêm suas licenças.
+
+[Baixar para Windows](https://tcfraio.com.br/instalar.html#windows) · [SHA-256 do instalador 0.4.36](https://tcfraio.com.br/download/TCF-Raio-Instalar-0.4.36.exe.sha256)
+
+<details>
+<summary>Como conferir esta versão do Windows</summary>
+
+O instalador não tem assinatura digital. Compare o SHA-256 do arquivo baixado com o valor abaixo. Se houver diferença, não execute o arquivo.
+
+`a813a410c5f87d1b06ef2749dfeeb94e3a278cab1b2c61f1bc4191fb0ec32fb3`
+
+O [pacote 0.4.36](https://tcfraio.com.br/download/tcf-raio-windows-0.4.36.zip) está incorporado no executável. Seu SHA-256 é `13d51abc08bba029fcdd4aae9b638849aeca3e22c81ff01656cb6c023b45e0bb`.
+
+O [build do navegador](scripts/build-navegador.sh) usa a origem fixada e o patch da pasta `navegador`. O [build do cliente](scripts/build-agent-windows.sh) empacota o programa com Node.js 22.23.2 x64 e a extensão 2.3.1.53909. O [build do instalador](scripts/build-instalador-exe.sh) incorpora o ZIP. As datas dos arquivos e os nomes dos diretórios de compilação podem mudar o hash de um ZIP recriado. O número 0.4.36 identifica a distribuição **Windows**.
+
+</details>
 
 ## ⚡ Instalar
 
-Funciona em **Linux 64 bits** (Ubuntu, Debian e derivados) e em **Windows 10/11 64 bits** (beta).
+Funciona em **Linux 64 bits** (Ubuntu, Debian e derivados) e em **Windows 10/11 64 bits**.
 Instala só no seu usuário, sem senha de administrador.
 
 **🐧 Linux** — abra o Terminal (`Ctrl` + `Alt` + `T`) e cole:
@@ -42,8 +58,7 @@ curl -fsSL https://raw.githubusercontent.com/TCF-Raio/tcf-raio/main/instalar.sh 
 irm https://raw.githubusercontent.com/TCF-Raio/tcf-raio/main/instalar.ps1 | iex
 ```
 
-Não use «Executar como administrador». Prefere baixar e instalar com dois cliques? Use o
-[site](https://tcfraio.com.br).
+Não use «Executar como administrador». Você também pode usar o [instalador do Windows](https://tcfraio.com.br/instalar.html#windows).
 
 <details>
 <summary><b>O que o instalador faz</b></summary>
@@ -53,7 +68,7 @@ Não use «Executar como administrador». Prefere baixar e instalar com dois cli
 1. Baixa o pacote do TCF Raio de `tcfraio.com.br`.
 2. Confere o `sha256` do pacote antes de abrir qualquer arquivo.
 3. Instala na pasta do seu usuário e abre a janela do TCF Raio.
-4. A janela pede para você ligar o computador à sua conta (e-mail e um código de 6 números, sem senha).
+4. Clique em **Ligar este computador** e só confirme se a conta e os quatro dígitos coincidirem.
 
 Os mesmos comandos também existem no site (`https://tcfraio.com.br/instalar.sh` e
 `https://tcfraio.com.br/instalar.ps1`).
@@ -148,7 +163,7 @@ Para começar é grátis e sem cartão: 20.000 ações no primeiro mês. Os plan
 <details>
 <summary><b>Funciona no Mac?</b></summary>
 <br>
-Ainda não. Hoje funciona em Linux 64 bits (Ubuntu, Debian e derivados) e em Windows 10/11 64 bits (beta).
+Há uma [versão de teste para Mac](https://tcfraio.com.br/instalar.html#mac) com macOS 12 ou mais novo.
 </details>
 
 <details>

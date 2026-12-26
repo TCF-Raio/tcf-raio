@@ -5,6 +5,7 @@
 // Aqui, antes de abrir o navegador, o cache de service workers do perfil é apagado sempre que a
 // versão da extensão mudou. Só cache: login, cookies e histórico ficam.
 import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync, cpSync, mkdtempSync } from "node:fs";
+import { lstat as lstatFs, readdir as readdirFs } from "node:fs/promises";
 import { createPublicKey, randomUUID } from "node:crypto";
 import { dirname, resolve, join } from "node:path";
 
@@ -50,7 +51,7 @@ export function renovarExtensaoNoPerfil({ extensao, perfil, ler = readFileSync, 
  * Quem escreve nesta pasta já pode trocar o código da extensão: não há fronteira nova.
  * O Chrome pessoal (loja) continua protegido pelo Permitir, pois sua pasta não é nossa.
  */
-export function gravarProgramaNaExtensao({ extensao, publicKey, abertura, verificarReparse = () => {} }) {
+export function gravarProgramaNaExtensao({ extensao, publicKey, abertura, porta, verificarReparse = () => {} }) {
   if (typeof publicKey !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(publicKey)) throw Error("Chave pública do navegador inválida.");
   const der = Buffer.from(publicKey, "base64");
   const chave = createPublicKey({ key: der, format: "der", type: "spki" });
@@ -75,13 +76,13 @@ export function gravarProgramaNaExtensao({ extensao, publicKey, abertura, verifi
   conferir();
   const temporario = join(pasta, `.tcf-programa-${randomUUID()}.tmp`);
   try {
-    writeFileSync(temporario, JSON.stringify({ publicKey, abertura }) + "\n", { flag: "wx", mode: 0o600 });
+    writeFileSync(temporario, JSON.stringify({ publicKey, abertura, ...(Number.isInteger(porta) && porta >= 19710 && porta <= 19721 && { porta }) }) + "\n", { flag: "wx", mode: 0o600 });
     conferir();
     renameSync(temporario, destino);
   } finally { rmSync(temporario, { force: true }); }
 }
 
-/** Recurso efêmero independente do arquivo antigo, cujo formato permanece com duas chaves. */
+/** Recurso efêmero independente do arquivo antigo, que pode incluir a pista de porta no Windows. */
 export function gravarConfiguracaoNaExtensao({ extensao, publicKey, taskId, nonce, connectionId, browserId, tcfOrigin, expiresAt }) {
   const chave = createPublicKey({ key: Buffer.from(publicKey, "base64"), format: "der", type: "spki" });
   if (chave.asymmetricKeyType !== "ec" || chave.asymmetricKeyDetails?.namedCurve !== "prime256v1" ||
@@ -153,4 +154,86 @@ export function copiarExtensaoParaPerfil({ extensao, perfil }) {
     catch (error) { if (guardou) renameSync(anterior, destino); throw error; }
   } finally { rmSync(montagem, { recursive: true, force: true }); }
   return destino;
+}
+
+/** Extrai o ID de 32 letras da extensão a partir do endereço da loja usado pelo programa. */
+export function idExtensaoDaLoja(url) {
+  try {
+    return new URL(url).pathname.match(/\/([a-p]{32})(?:\/|$)/)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Confere (só listando pastas, sem seguir links) se a extensão existe em algum perfil do Chrome.
+ * Devolve true (achou), false (não existe) ou null (não deu para saber com segurança).
+ */
+export async function extensaoEmPerfisChrome({ base, subpastas, id, pathImpl, lstatImpl = lstatFs, readdirImpl = readdirFs }) {
+  if (typeof id !== "string" || !/^[a-p]{32}$/.test(id) || typeof base !== "string" || !base || base.includes("\0")) return null;
+  try {
+    const infoBase = await lstatImpl(base);
+    if (infoBase.isSymbolicLink?.() || !infoBase.isDirectory?.()) return null;
+  } catch {
+    return null;
+  }
+  let atual = base;
+  for (const parte of subpastas) {
+    atual = pathImpl.join(atual, parte);
+    try {
+      const info = await lstatImpl(atual);
+      if (info.isSymbolicLink?.() || !info.isDirectory?.()) return null;
+    } catch (error) {
+      if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return false;
+      return null;
+    }
+  }
+  let entradas;
+  try {
+    entradas = await readdirImpl(atual, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return false;
+    return null;
+  }
+  let indeciso = false;
+  for (const entrada of entradas) {
+    const nome = typeof entrada === "string" ? entrada : entrada?.name;
+    if (!nome || nome === "." || nome === "..") continue;
+    if (typeof entrada !== "string") {
+      if (entrada.isSymbolicLink?.()) {
+        // Ignora Singleton* do Chrome rodando; só um perfil com nome conhecido em link deixa dúvida.
+        if (nome === "Default" || /^Profile \d+$/i.test(nome)) indeciso = true;
+        continue;
+      }
+      if (typeof entrada.isDirectory === "function" && !entrada.isDirectory()) continue;
+    }
+    const perfilDir = pathImpl.join(atual, nome);
+    try {
+      const infoPerfil = await lstatImpl(perfilDir);
+      if (infoPerfil.isSymbolicLink?.()) {
+        if (nome === "Default" || /^Profile \d+$/i.test(nome)) indeciso = true;
+        continue;
+      }
+      if (!infoPerfil.isDirectory?.()) continue;
+    } catch {
+      indeciso = true;
+      continue;
+    }
+    const extDir = pathImpl.join(perfilDir, "Extensions");
+    try {
+      const infoExt = await lstatImpl(extDir);
+      if (infoExt.isSymbolicLink?.() || !infoExt.isDirectory?.()) { indeciso = true; continue; }
+    } catch (error) {
+      if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") indeciso = true;
+      continue;
+    }
+    try {
+      const infoAlvo = await lstatImpl(pathImpl.join(extDir, id));
+      if (infoAlvo.isSymbolicLink?.()) { indeciso = true; continue; }
+      if (infoAlvo.isDirectory?.()) return true;
+    } catch (error) {
+      if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") indeciso = true;
+    }
+  }
+  return indeciso ? null : false;
 }

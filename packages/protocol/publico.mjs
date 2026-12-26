@@ -181,6 +181,9 @@ export const PUBLIC_INSTRUCTIONS =
 
 // Textos da porta pública: em inglês, sem preço, oferta, link de compra ou nome de ferramenta que
 // não exista neste catálogo.
+// Quem lê é a IA do ChatGPT: as recusas pedem que ela avise o usuário na língua da conversa. Sem link
+// de compra nem preço (regra da loja).
+export const PUBLIC_LANGUAGE = "Tell the user this in the language they are using.";
 export const PUBLIC_TEXTS = Object.freeze({
   invalid_operation_id:
     "Invalid operationId: use a new random UUID version 4 for each action. Nothing was run.",
@@ -192,10 +195,10 @@ export const PUBLIC_TEXTS = Object.freeze({
   device_offline:
     "The linked computer is offline. This attempt did not run anything. Ask the user to turn the computer on, check its internet connection and open TCF Raio on it.",
   daily_limit:
-    "This account reached today's normal-use limit. This attempt did not run anything. Usage becomes available again over the next hours; support: https://tcfraio.com.br/suporte.html.",
+    "This account reached today's normal-use limit. This attempt did not run anything. Usage becomes available again over the next hours; support: https://tcfraio.com.br/suporte.html. " + PUBLIC_LANGUAGE,
   ledger_unavailable: "TCF Raio could not record this action right now. Nothing was confirmed. Try again shortly with the same operationId.",
   quota_exhausted:
-    "TCF Raio is not available for this account right now: the usage included in the account's current plan has been used. This attempt did not run anything. The user can see the account status in the TCF Raio app on their computer.",
+    "TCF Raio is not available for this account right now: the usage included in the account's current plan has been used. This attempt did not run anything. The user can see the account status in the TCF Raio app on their computer. " + PUBLIC_LANGUAGE,
   unconfirmed:
     "The computer received the request but did not confirm in time, so the effect is uncertain. Do not send a new action for the same change: send the same operationId again later to read the recorded state. Common causes: the computer went to sleep, lost its connection or TCF Raio was closed.",
   reused: "This operationId had already been used: the action was not run again and this is its recorded state.",

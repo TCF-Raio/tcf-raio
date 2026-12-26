@@ -10,8 +10,8 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LIMITS, browserAgentLimitMs, processNames, validateFileCall } from "../../packages/protocol/files.mjs";
 import { createHistory, createRecovery, redact, truncate } from "./history.mjs";
-import { registrarChamadaConcluida } from "./prova-chatgpt.mjs";
-import { quemFicaNaFrente, vigiarConectarNavegador, vigiarConfiguradorChatGPT } from "./configurador.mjs";
+import { registrarChamadaConcluida, registrarTeste } from "./prova-chatgpt.mjs";
+import { vigiarConectarNavegador } from "./pedidos-locais.mjs";
 import { browserSummary, createBrowserBridge, createBrowserTool } from "./navegador.mjs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { RESTRICAO_ARQUIVOS, ferramentaRestritaPermitida } from "../../packages/protocol/publico.mjs";
@@ -19,6 +19,8 @@ import { createPermissions, permissionsPageOpen } from "./permissoes.mjs";
 import { PROCESS_NOT_AVAILABLE, ToolError, createTools, createTopologyLock, describeError } from "./tools.mjs";
 import { sistema } from "./sistema/index.mjs";
 import { createProcesses } from "./processos.mjs";
+import { orientarMac } from "./sistema/terminal-mac.mjs";
+import { processosDaCamada } from "./sistema/processos-posix.mjs";
 import { revogarRetomadas, varrerRetomadas } from "./projetos.mjs";
 
 // Marca do pedido em curso que veio da porta pública (ver permissoesDoPedido).
@@ -38,6 +40,7 @@ export function defaultProgramPaths(home, camada = sistema, env = process.env) {
     // In the package this code runs from desktop.mjs (bundled); in the source tree it does not.
     ...(basename(self) === "desktop.mjs" ? [dirname(self)] : []),
     ...camada.pastasDoPrograma(home, env),
+    ...(camada.pastaVidro ? [camada.pastaVidro(env)] : []),
   ];
 }
 
@@ -69,8 +72,32 @@ export function browserPolicy(rules, { refused, home }) {
   };
 }
 
-const ackOf = (id, outcome) =>
-  outcome.ok ? { id, ok: true, result: outcome.result } : { id, ok: false, error: outcome.error };
+// Só sinais fechados. A mensagem, o retorno e o histórico local nunca alimentam o código.
+// O campo opcional não determina ok. O relay anterior ignora esta propriedade do ACK.
+function failureCode(error) {
+  if (error?.blocked === true) return "policy_blocked";
+  if (error?.code === "EACCES" || error?.code === "EPERM" ||
+      (error instanceof ToolError && error.permissionDenied === true)) return "permission_denied";
+  if (error instanceof ToolError && error.timedOut === true) return "agent_timeout";
+  return error instanceof ToolError ? "agent_error" : "unknown";
+}
+
+function ackOf(id, tool, outcome) {
+  if (!outcome.ok) {
+    const code = outcome.timedOut ? "agent_timeout" : outcome.failureCode;
+    return { id, ok: false, error: outcome.error, diagnostic: { code } };
+  }
+  const { result } = outcome;
+  const ack = { id, ok: true, result };
+  if (tool === "executar_comando") {
+    if (result?.tempo_esgotado === true) ack.diagnostic = { code: "agent_timeout" };
+    else if (Number.isSafeInteger(result?.codigo_saida) && result.codigo_saida !== 0)
+      ack.diagnostic = { code: "tool_nonzero" };
+  } else if (tool === "navegador" && result?.falhou === true) {
+    ack.diagnostic = { code: "tool_failed" };
+  }
+  return ack;
+}
 
 const uuid =
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -217,74 +244,33 @@ export async function createFileAgent({
   await mkdir(receipts, { recursive: true, mode: 0o700 });
   const refused = [statePath, ...programPaths];
   const permissions = createPermissions({ statePath, sistema: camada }).current;
-  const processes = camada.nome === "linux" ? await createProcesses({ statePath, home, env, sistema: camada }) : null;
-  const bridge =
-    browser.bridge ??
-    createBrowserBridge({
-      home,
-      statePath,
-      env,
-      // The component applies the same rules to the files the browser reads and writes.
-      policy: async () => browserPolicy(await permissions(), { refused, home }),
-      ...browser,
-    });
-  // Quem está trabalhando fica na frente: o navegador do TCF Raio enquanto o robô configura, a
-  // janela de Configurações quando é a vez da pessoa. (Só onde o sistema sabe fazer isso.)
-  let navegadorPid = null;
-  let voltaDaJanela = null;
-  const janelaNaFrente = async () => void (await camada.trazerJanelaParaFrente?.(statePath));
-  const aoAbrirNavegador = (aberto) => {
-    if (Number.isSafeInteger(aberto?.pid)) navegadorPid = aberto.pid;
+  // Linux e Mac têm processos duráveis; Windows (e camada sem o objeto) não.
+  const processosSistema = processosDaCamada(camada);
+  const processes = processosSistema ? await createProcesses({ statePath, home, env, sistema: camada, processos: processosSistema }) : null;
+  const bridgeOptions = {
+    home,
+    statePath,
+    env,
+    // The component applies the same rules to the files the browser reads and writes.
+    policy: async () => browserPolicy(await permissions(), { refused, home }),
+    ...browser,
   };
-  const configurador = vigiarConfiguradorChatGPT({
-    statePath,
-    bridge,
-    permissions,
-    sistema: camada,
-    aoAbrir: aoAbrirNavegador,
-    ...(browser.abrirNavegador !== undefined ? { abrir: browser.abrirNavegador } : {}),
-    frente: () => {
-      clearTimeout(voltaDaJanela);
-      if (navegadorPid !== null) return camada.trazerProcessoParaFrente?.(navegadorPid);
-    },
-    antes: () => {
-      // O navegador vem para a frente (a pessoa vê o robô) e, logo depois, a janela do TCF Raio
-      // volta para cima dele: é nela que a pessoa acompanha as etapas ou clica em Parar.
-      if (navegadorPid !== null) camada.trazerProcessoParaFrente?.(navegadorPid);
-      clearTimeout(voltaDaJanela);
-      voltaDaJanela = setTimeout(() => janelaNaFrente().catch(() => {}), 9000);
-      voltaDaJanela.unref?.();
-    },
-    // Terminou: a janela volta para a frente — menos quando falta a pessoa entrar no ChatGPT.
-    // Aí quem vem para a frente (e fica) é o navegador, que é onde ela vai clicar.
-    depois: async (final) => {
-      clearTimeout(voltaDaJanela);
-      if (quemFicaNaFrente(final) === "navegador" && navegadorPid !== null && camada.trazerProcessoParaFrente) {
-        camada.trazerProcessoParaFrente(navegadorPid);
-        return;
-      }
-      await janelaNaFrente();
-    },
-    ...(browser.mcpUrl !== undefined ? { mcpUrl: browser.mcpUrl } : {}),
-    ...(browser.entrarPeloComputador !== undefined ? { entrarPeloComputador: browser.entrarPeloComputador } : {}),
-    ...(browser.origemTcf !== undefined ? { origemTcf: browser.origemTcf } : {}),
-    ...(browser.nomePlugin !== undefined ? { nome: browser.nomePlugin } : {}),
-    ...(browser.icone !== undefined ? { icone: browser.icone } : {}),
-    ...(browser.esperaMs !== undefined ? { esperaMs: browser.esperaMs } : {}),
-    ...(browser.configuradorPollMs !== undefined ? { intervalMs: browser.configuradorPollMs } : {}),
-    ...(browser.setInterval !== undefined ? { setIntervalImpl: browser.setInterval } : {}),
-    ...(browser.clearInterval !== undefined ? { clearIntervalImpl: browser.clearInterval } : {}),
-  });
-  // «Primeiros passos»: abre o navegador do TCF Raio e confere a extensão, a pedido da janela.
+  // A ponte da ferramenta navegador (o ChatGPT) leva a chave de continuidade do vínculo
+  // (browser.continuidade): a mensagem seguinte continua na aba da anterior mesmo que o componente
+  // reinicie entre elas.
+  const bridge = browser.bridge ?? createBrowserBridge(bridgeOptions);
+  // O pareamento opcional do navegador não observa a fila antiga de criação de plugins.
+  const janelaNaFrente = async () => void (await camada.trazerJanelaParaFrente?.(statePath));
+  // Aba Navegador: abre o navegador do TCF Raio e confere a extensão, a pedido da janela.
   const conectarNavegador = vigiarConectarNavegador({
+    pedidoAtual: browser.pedidoAtual,
     statePath,
     bridge,
     permissions,
     sistema: camada,
-    aoAbrir: aoAbrirNavegador,
     depois: janelaNaFrente,
     ...(browser.abrirNavegador !== undefined ? { abrir: browser.abrirNavegador } : {}),
-    ...(browser.configuradorPollMs !== undefined ? { intervalMs: browser.configuradorPollMs } : {}),
+    ...(browser.navegadorPollMs !== undefined ? { intervalMs: browser.navegadorPollMs } : {}),
     ...(browser.setInterval !== undefined ? { setIntervalImpl: browser.setInterval } : {}),
     ...(browser.clearInterval !== undefined ? { clearIntervalImpl: browser.clearInterval } : {}),
   });
@@ -414,18 +400,18 @@ export async function createFileAgent({
     if (!message || typeof message.id !== "string" || !uuid.test(message.id)) return;
     const { id, tool, payload } = message;
     if (!validateFileCall(tool, payload))
-      return { id, ok: false, error: "Ferramenta ou argumentos inválidos para esta versão do agente." };
+      return { id, ok: false, diagnostic: { code: "invalid_request" }, error: "Ferramenta ou argumentos inválidos para esta versão do agente." };
     // Restrição enviada pelo relay. Valor desconhecido ou ferramenta fora da lista: recusa (nunca
     // executa «sem restrição» um pedido que veio marcado).
     const restrita = message.restricao !== undefined;
     if (restrita && (message.restricao !== RESTRICAO_ARQUIVOS || !ferramentaRestritaPermitida(tool, payload)))
-      return { id, ok: false, error: "Esta ação não está disponível nesta conexão do TCF Raio (só arquivos)." };
-    if (camada.nome === "windows" && processNames.includes(tool)) return { id, ok: false, error: PROCESS_NOT_AVAILABLE };
+      return { id, ok: false, diagnostic: { code: "policy_blocked" }, error: "Esta ação não está disponível nesta conexão do TCF Raio (só arquivos)." };
+    if (camada.nome === "windows" && processNames.includes(tool)) return { id, ok: false, diagnostic: { code: "agent_error" }, error: PROCESS_NOT_AVAILABLE };
     // A system whose tools are not ready refuses every action before anything else.
     if (camada.ferramentasLiberadas !== true) return { id, ok: false, error: SYSTEM_NOT_READY };
     if (windowsClosed || !active() || running.has(id) || inflight.has(id)) return;
     if (running.size >= maxConcurrent)
-      return { id, ok: false, error: "O agente está ocupado com outras ações; tente de novo em instantes." };
+      return { id, ok: false, diagnostic: { code: "agent_error" }, error: "O agente está ocupado com outras ações; tente de novo em instantes." };
     if (++actions % sweepEvery === 0) sweep();
     running.add(id);
     const started = Date.now();
@@ -456,7 +442,7 @@ export async function createFileAgent({
       }
       if (!active()) return;
       await storeJson(file, { digest, status: "pending" }, camada);
-      const settle = async (outcome) => {
+      const settle = async (outcome, tardio = false) => {
         await storeJson(
           file,
           {
@@ -468,8 +454,13 @@ export async function createFileAgent({
         );
         // Só execuções novas e concluídas contam. Recibos repetidos retornaram antes daqui.
         if (outcome.ok && !outcome.uncertain && !outcome.result?.falhou && !outcome.result?.tempo_esgotado &&
-            (outcome.result?.codigo_saida === undefined || outcome.result.codigo_saida === 0))
+            (outcome.result?.codigo_saida === undefined || outcome.result.codigo_saida === 0)) {
           await registrarChamadaConcluida(statePath, started).catch(() => {});
+          // Somente uma busca nova pela porta pública pode confirmar a ficha oficial.
+          if (restrita && !tardio && active() && !windowsClosed && tool === "buscar_arquivos" &&
+              /tcf-oficial-/i.test(payload.padrao))
+            await registrarTeste(statePath, payload.padrao, started, message.origemOAuth).catch(() => {});
+        }
       };
       const controller = new AbortController();
       if (windowsClosed) controller.abort();
@@ -482,14 +473,17 @@ export async function createFileAgent({
           (result) => ({ ok: true, result }),
           (error) => {
             const known = error instanceof ToolError || error?.blocked;
+            const motivo = known ? error.message : "Falha ao executar " + tool + ": " + describeError(error);
+            const dica = camada.nome === "mac" && !error?.blocked && tool !== "navegador" ? orientarMac(motivo) : "";
             return {
               ok: false,
               uncertain: error?.uncertain === true,
               blocked: Boolean(error?.blocked),
+              failureCode: failureCode(error),
               // Sob restrição, a recusa não manda ligar o terminal (isso não liberaria esta conexão).
               error: truncate(restrita && error?.blocked && /^(Com o terminal desligado|O terminal está desligado)/.test(error.message)
                 ? RECUSA_RESTRITA
-                : known ? error.message : "Falha ao executar " + tool + ": " + describeError(error), LIMITS.errorChars),
+                : dica ? dica + " " + motivo : motivo, LIMITS.errorChars),
             };
           },
         );
@@ -526,8 +520,8 @@ export async function createFileAgent({
         work
           .then(async (real) => {
             if (real.uncertain) return;
-            await settle(real);
-            if (!readOnly) late(ackOf(id, real));
+            await settle(real, true);
+            if (!readOnly) late(ackOf(id, tool, real));
           })
           .catch(() => {})
           .finally(() => inflight.delete(id));
@@ -556,7 +550,7 @@ export async function createFileAgent({
         })
         .catch(() => {});
       if (result.timedOut && !readOnly) return;
-      return ackOf(id, result);
+      return ackOf(id, tool, result);
     } catch {
       // A lost receipt write keeps the operation pending and never runs it again.
       return;
@@ -571,7 +565,6 @@ export async function createFileAgent({
     return ack;
   };
   handle.sweep = sweep;
-  handle.configurador = configurador;
   handle.conectarNavegador = conectarNavegador;
   // Só revogação encerra executores. Fechar/reiniciar o agente os preserva.
   handle.revoke = async () => {
@@ -585,14 +578,15 @@ export async function createFileAgent({
     pararBuscas?.();
     closeSearches?.();
     closeCodigo?.();
-    const stopConfigurador = Promise.all([configurador.close(), conectarNavegador.close()]);
-    if (!windowsCommands) return Promise.all([stopConfigurador, bridge.close()]).then(() => {});
+    const pararConexaoNavegador = conectarNavegador.close();
+    const closeBridges = () => bridge.close();
+    if (!windowsCommands) return Promise.all([pararConexaoNavegador, closeBridges()]).then(() => {});
     if (!closing) {
       windowsClosed = true;
       const commands = [...windowsCommands];
       for (const [controller] of commands) controller.abort();
       closing = Promise.allSettled(commands.map(([, work]) => work))
-        .then(() => Promise.all([stopConfigurador, bridge.close()]))
+        .then(() => Promise.all([pararConexaoNavegador, closeBridges()]))
         .then(() => {});
     }
     return closing;

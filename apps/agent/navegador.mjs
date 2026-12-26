@@ -4,7 +4,7 @@
 // no Chrome somente por 127.0.0.1. Nada do navegador (abas, cookies, páginas) sai do
 // computador por este caminho: só o texto que cada comando imprime volta ao agente.
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -73,6 +73,20 @@ function validBrowserRules(value) {
 }
 
 /**
+ * Chave de continuidade do navegador para um computador vinculado: o mesmo serviço e o mesmo
+ * aparelho (o id do aparelho nasce a cada vínculo e pertence a uma conta só). O daemon usa a chave
+ * para a mensagem seguinte continuar na aba da anterior mesmo quando o componente reinicia entre
+ * elas; outra chave (outro vínculo, outra conta) nunca herda a aba. Não é segredo: é só um rótulo.
+ */
+export function chaveDeContinuidade(origem, aparelho) {
+  if (typeof origem !== "string" || !origem || typeof aparelho !== "string" || !aparelho) return undefined;
+  return createHash("sha256").update("tcf-raio/navegador/continuidade\0" + origem + "\0" + aparelho).digest("base64url");
+}
+
+const CHAVE_VALIDA = /^[A-Za-z0-9_-]{16,128}$/;
+const chaveValida = (valor) => (typeof valor === "string" && CHAVE_VALIDA.test(valor) ? valor : "");
+
+/**
  * Keeps one component process and forwards `browser` calls to it. The process is started
  * on the first call and again after it exits. `policy` (pastas negadas/permitidas e
  * somente leitura) goes in the environment and is enforced inside the component for
@@ -88,6 +102,9 @@ export function createBrowserBridge({
   version = "0",
   // No policy given: the component refuses every file.
   policy = async () => REFUSE_ALL,
+  // A chave de continuidade (chaveDeContinuidade) lida a cada partida, como as regras. Sem chave
+  // (conexões efêmeras, testes), nada continua entre processos do componente.
+  continuidade = () => undefined,
   port,
   extensionIds = [],
   spawnImpl = spawn,
@@ -101,10 +118,10 @@ export function createBrowserBridge({
   // closed is dropped instead of starting a new process behind the closer's back.
   let closes = 0;
 
-  function launch(rules) {
+  function launch(rules, chave) {
     // `sent`: the requests the component said it was about to pass on to the engine. Only
     // those may have run; for any other, the process ending means nothing happened.
-    const run = { rules, pending: new Map(), sent: new Set(), nextId: 1, dead: false, proc: null, exited: Promise.resolve() };
+    const run = { rules, chave, pending: new Map(), sent: new Set(), nextId: 1, dead: false, proc: null, exited: Promise.resolve() };
     const retire = () => {
       run.dead = true;
       for (const [id, { reject }] of run.pending) reject(new ToolError(run.sent.has(id) ? STOPPED : STOPPED_BEFORE));
@@ -170,16 +187,21 @@ export function createBrowserBridge({
       await mkdir(stateDir, { recursive: true, mode: 0o700 });
       // Closed while getting ready: the process is never started.
       if (run.dead) throw new ToolError(STOPPED_BEFORE);
+      const childEnv = {
+        ...env,
+        BROWSER_MCP_HOME: stateDir,
+        ...(extensionIds.length ? { BROWSER_MCP_EXTENSION_IDS: extensionIds.join(",") } : {}),
+        TCF_NAVEGADOR_REGRAS: rules,
+      };
+      // Só a chave desta ponte vale: uma herdada do ambiente nunca passa adiante, em nenhuma grafia
+      // (no Windows o nome da variável não distingue maiúsculas de minúsculas).
+      for (const nome of Object.keys(childEnv)) if (nome.toUpperCase() === "TCF_NAVEGADOR_CONTINUIDADE") delete childEnv[nome];
+      if (chave) childEnv.TCF_NAVEGADOR_CONTINUIDADE = chave;
       const proc = spawnImpl(node, [entry, ...(port ? ["--port", String(port)] : [])], {
         cwd: home,
         stdio: ["pipe", "pipe", "ignore"],
         windowsHide: true,
-        env: {
-          ...env,
-          BROWSER_MCP_HOME: stateDir,
-          ...(extensionIds.length ? { BROWSER_MCP_EXTENSION_IDS: extensionIds.join(",") } : {}),
-          TCF_NAVEGADOR_REGRAS: rules,
-        },
+        env: childEnv,
       });
       run.proc = proc;
       run.exited = new Promise((done) => {
@@ -221,7 +243,7 @@ export function createBrowserBridge({
             clientInfo: { name: "TCF Raio", title: "TCF Raio", version },
           }).promise,
           new Promise((_, reject) => {
-            timer = setTimeout(reject, startTimeoutMs, new ToolError("O componente de navegador não respondeu ao iniciar."));
+            timer = setTimeout(reject, startTimeoutMs, new ToolError("O componente de navegador não respondeu ao iniciar.", { timedOut: true }));
           }),
         ]);
       } catch (error) {
@@ -245,19 +267,22 @@ export function createBrowserBridge({
     };
     for (let round = 0; round < 3; round++) {
       const wanted = browserRulesText(await policy());
+      const chave = chaveValida(await continuidade());
       dropped();
-      if (current && current.rules !== wanted) {
+      // Regras novas ou outra chave (vínculo trocado): o processo antigo sai e nada é enviado a ele.
+      if (current && (current.rules !== wanted || current.chave !== chave)) {
         await retire(current);
         dropped();
       }
-      current ??= launch(wanted);
+      current ??= launch(wanted, chave);
       const run = current;
       await run.ready;
       dropped();
       // The rules may have changed, or the process ended, while this call waited.
       const now = browserRulesText(await policy());
+      const chaveAgora = chaveValida(await continuidade());
       dropped();
-      if (!run.dead && run.rules === now) return run;
+      if (!run.dead && run.rules === now && run.chave === chaveAgora) return run;
     }
     throw new ToolError("As permissões deste computador mudaram durante o pedido. Repita.");
   }
@@ -282,20 +307,21 @@ export function createBrowserBridge({
    * ToolError. `rodou` is the engine's own statement of whether any step ran (absent
    * when the answer did not come from the engine).
    */
-  async function call(comandos, { timeoutMs = hardCapMs, before, configuracao } = {}) {
+  async function call(comandos, { timeoutMs = hardCapMs, before, antesDeEnviar, configuracao } = {}) {
+    if (configuracao !== undefined) throw new ToolError("Modo de configuração não suportado.");
     // The caller's last word (`before`: the switch and the permissions page) and the
     // file rules are asked together; once both answer, the comparison and the sending
     // happen with nothing awaited in between. Nothing is sent if `before` throws.
     let run;
     for (let round = 0; ; round++) {
       run = await ready();
-      const [, now] = await Promise.all([before?.(), policy()]);
-      if (!run.dead && run.rules === browserRulesText(now)) break;
+      const [, now, chave] = await Promise.all([before?.(), policy(), continuidade()]);
+      if (!run.dead && run.rules === browserRulesText(now) && run.chave === chaveValida(chave)) break;
       if (round === 2) throw new ToolError("As permissões deste computador mudaram durante o pedido. Repita.");
     }
-    const { id, promise } = run.request("tools/call", configuracao
-      ? { name: "tcf_programa", _meta: { "tcfraio/origin": "local-robot" }, arguments: { configuracao: { action: "execute", taskId: configuracao, commands: comandos } } }
-      : { name: "browser", _meta: { "tcfraio/origin": "relay" }, arguments: { commands: comandos } });
+    antesDeEnviar?.();
+    const { id, promise } = run.request("tools/call",
+      { name: "browser", _meta: { "tcfraio/origin": "relay" }, arguments: { commands: comandos } });
     let timer;
     try {
       return await Promise.race([
@@ -308,6 +334,7 @@ export function createBrowserBridge({
               .map((part) => part.text)
               .join("\n"),
             falhou: result?.isError === true,
+            ...(Array.isArray(result?._meta?.["tcfraio/tempos"]) ? { tempos: result._meta["tcfraio/tempos"] } : {}),
             ...(typeof ran === "boolean" ? { rodou: ran } : {}),
             // The engine may still be running these commands (it stopped answering).
             ...(result?._meta?.[OPEN_META] === true ? { aberto: true } : {}),
@@ -330,6 +357,7 @@ export function createBrowserBridge({
                   ? "O navegador não respondeu em " + Math.round(timeoutMs / 1000) +
                     " s. O que já tinha sido feito na página continua feito. Confira com snapshot antes de repetir."
                   : "O componente de navegador não respondeu em " + Math.round(timeoutMs / 1000) + " s e os comandos não chegaram a ser enviados. Nada rodou: repita.",
+                { timedOut: true },
               ),
             );
           }, timeoutMs);
@@ -357,8 +385,9 @@ export function createBrowserBridge({
 
   // Metadados do daemon pelo mesmo canal stdio. Texto de página nunca é prova.
   async function programa({ timeoutMs = 20_000, renovarAntesDe, abertura, configuracao } = {}) {
+    if (configuracao !== undefined) throw new ToolError("Modo de configuração não suportado.");
     const run = await ready();
-    const { id, promise } = run.request("tools/call", { name: "tcf_programa", _meta: { "tcfraio/origin": "local-robot" }, arguments: { ...(abertura !== undefined ? { abertura } : {}), ...(renovarAntesDe !== undefined ? { renovarAntesDe } : {}), ...(configuracao !== undefined ? { configuracao } : {}) } });
+    const { id, promise } = run.request("tools/call", { name: "tcf_programa", _meta: { "tcfraio/origin": "local-robot" }, arguments: { ...(abertura !== undefined ? { abertura } : {}), ...(renovarAntesDe !== undefined ? { renovarAntesDe } : {}) } });
     let timer;
     try {
       const result = await Promise.race([promise, new Promise((_, reject) => {

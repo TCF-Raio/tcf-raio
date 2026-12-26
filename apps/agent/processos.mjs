@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { redact, truncate } from "./history.mjs";
 import { atomicJson, inputFrames, isProcess, pause, PROCESS_MAX_AGE, processIdentity, processUuid, readJson, signalGroup } from "./processo-store.mjs";
+import { processosDoSistema } from "./sistema/processos-posix.mjs";
 
 export class ProcessError extends Error {
   constructor(message, { uncertain = false } = {}) {
@@ -26,7 +27,11 @@ async function locked(key, task) {
   try { return await result; } finally { if (locks.get(key) === result) locks.delete(key); }
 }
 
-export async function createProcesses({ statePath, env = process.env, home } = {}) {
+export async function createProcesses({ statePath, env = process.env, home, processos = processosDoSistema() } = {}) {
+  if (!processos) throw new ProcessError("Processos duráveis indisponíveis neste sistema.");
+  const identidadeDe = (pid) => processIdentity(pid, processos);
+  const aindaEh = (pid, identidade) => isProcess(pid, identidade, processos);
+  const sinalizar = (estado, sinal) => signalGroup(estado, sinal, processos);
   const root = join(statePath, "processos");
   await mkdir(root, { recursive: true, mode: 0o700 });
   let revoked = false;
@@ -35,8 +40,8 @@ export async function createProcesses({ statePath, env = process.env, home } = {
     return join(root, id.toLowerCase());
   };
   const supervisorAlive = async state =>
-    await isProcess(state.pid_executor, state.identidade_executor) ||
-    (!state.pid_executor && !state.pid && await isProcess(state.pid_nascimento, state.identidade_nascimento));
+    await aindaEh(state.pid_executor, state.identidade_executor) ||
+    (!state.pid_executor && !state.pid && await aindaEh(state.pid_nascimento, state.identidade_nascimento));
   async function stateOf(id) {
     const dir = directory(id);
     let state;
@@ -64,7 +69,7 @@ export async function createProcesses({ statePath, env = process.env, home } = {
       state = await readJson(join(dir, "estado.json"));
       if (state.estado !== "rodando" || await supervisorAlive(state)) return state;
       // Só o executor escreve enquanto está vivo. Nunca se inicia outro para um pedido antigo.
-      await signalGroup(state, "SIGKILL");
+      await sinalizar(state, "SIGKILL");
       state = { ...state, estado: "interrompido", fim: new Date().toISOString(), codigo_saida: null, sinal: null };
       await atomicJson(join(dir, "estado.json"), state);
     }
@@ -107,7 +112,7 @@ export async function createProcesses({ statePath, env = process.env, home } = {
         await atomicJson(join(dir, "pedido.json"), pedido);
         // Durante o breve nascimento, o agente responde pelo pedido. Se morrer antes
         // do spawn, sua identidade morta torna o pedido interrompido e nunca repetido.
-        await atomicJson(join(dir, "estado.json"), { estado: "rodando", pid_executor: null, pid_nascimento: process.pid, identidade_nascimento: await processIdentity(process.pid), pid: null, pgid: null, inicio: new Date().toISOString(), fim: null, codigo_saida: null, sinal: null, bytes_saida: 0, cursor_mais_antigo: 0, truncado_no_disco: false });
+        await atomicJson(join(dir, "estado.json"), { estado: "rodando", pid_executor: null, pid_nascimento: process.pid, identidade_nascimento: await identidadeDe(process.pid), pid: null, pgid: null, inicio: new Date().toISOString(), fim: null, codigo_saida: null, sinal: null, bytes_saida: 0, cursor_mais_antigo: 0, truncado_no_disco: false });
       } finally {
         if (births.get(dir) === birth) births.delete(dir);
         endBirth();
@@ -121,7 +126,7 @@ export async function createProcesses({ statePath, env = process.env, home } = {
         });
         await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
         child.unref();
-        executorIdentity = await processIdentity(child.pid);
+        executorIdentity = await identidadeDe(child.pid);
       } catch (error) {
         const state = await readJson(join(dir, "estado.json"));
         await atomicJson(join(dir, "estado.json"), { ...state, estado: "interrompido", fim: new Date().toISOString() });
@@ -131,14 +136,14 @@ export async function createProcesses({ statePath, env = process.env, home } = {
       while (true) {
         const state = await readJson(join(dir, "estado.json"));
         if (revoked) {
-          await signalGroup(state, "SIGKILL");
-          if (await isProcess(child.pid, executorIdentity)) { try { process.kill(child.pid, "SIGKILL"); } catch {} }
+          await sinalizar(state, "SIGKILL");
+          if (await aindaEh(child.pid, executorIdentity)) { try { process.kill(child.pid, "SIGKILL"); } catch {} }
           await atomicJson(join(dir, "estado.json"), { ...state, estado: "encerrado", fim: new Date().toISOString(), codigo_saida: null, sinal: "SIGKILL" });
           throw new ProcessError("O aparelho foi revogado durante o início do processo.");
         }
         if (state.pid) return startResult(id, pedido, state, true);
         if (state.estado !== "rodando") throw new ProcessError("O executor não conseguiu iniciar o comando.");
-        if (!await isProcess(child.pid, executorIdentity)) {
+        if (!await aindaEh(child.pid, executorIdentity)) {
           const latest = await stateOf(id);
           if (latest.pid) return startResult(id, pedido, latest, true);
           await atomicJson(join(dir, "estado.json"), { ...latest, estado: "interrompido", fim: new Date().toISOString() });
@@ -204,7 +209,7 @@ export async function createProcesses({ statePath, env = process.env, home } = {
       if (previous) { if (previous.erro) throw new ProcessError(previous.erro, previous); return previous; }
       let state = await stateOf(id);
       if (state.estado !== "rodando" || state.entrada_fechada) throw new ProcessError("O processo não está rodando ou sua entrada já foi fechada.");
-      const frames = inputFrames({ id: operationId, texto, eof });
+      const frames = inputFrames({ id: operationId, texto, eof, limite: processos.PIPE_BUF });
       const handle = await open(join(dir, "entrada.fifo"), constants.O_WRONLY | constants.O_NONBLOCK);
       let sent = 0;
       try {
@@ -285,8 +290,8 @@ export async function createProcesses({ statePath, env = process.env, home } = {
         const state = await stateOf(id);
         if (state.estado !== "rodando") return;
         // KILL direto não depende do loop do executor (nem de disco funcionando).
-        await signalGroup(state, "SIGKILL");
-        if (state.pid_executor !== process.pid && await isProcess(state.pid_executor, state.identidade_executor)) {
+        await sinalizar(state, "SIGKILL");
+        if (state.pid_executor !== process.pid && await aindaEh(state.pid_executor, state.identidade_executor)) {
           try { process.kill(state.pid_executor, "SIGKILL"); } catch {}
         }
         await atomicJson(join(directory(id), "estado.json"), { ...state, estado: "encerrado", fim: new Date().toISOString(), codigo_saida: null, sinal: "SIGKILL" });

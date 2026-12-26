@@ -1,0 +1,13 @@
+Geist (Vercel), licença SIL Open Font License 1.1 (OFL-Geist.txt).
+
+São a MESMA fonte do site (apps/web/public/fontes/geist-latin.woff2), em dois pesos fixos (400 e 600),
+porque a janela do instalador (WPF) não lê fonte variável nem woff2. Vão dentro do TCF-Raio-Instalar.exe
+e são lidas direto da pasta temporária dele; nada é instalado no Windows do cliente.
+
+Como foram geradas (fonttools + brotli, uma vez, fora do build):
+  from fontTools.ttLib import TTFont
+  from fontTools.varLib import instancer
+  f = instancer.instantiateVariableFont(TTFont('geist-latin.woff2'), {'wght': 400}, updateFontNames=True)   # e 600
+  f.flavor = None; f['OS/2'].usWeightClass = 400                                                             # e 600
+  nomes: família típica (16) «Geist», subfamília (17) «Regular» / «SemiBold»
+  f.save('Geist-Regular.ttf')                                                                                # e Geist-SemiBold.ttf

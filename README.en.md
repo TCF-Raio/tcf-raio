@@ -13,8 +13,11 @@ organizes files, writes code, runs terminal commands and uses the browser on you
 your permission.
 
 It is a **remote MCP server** (Streamable HTTP, OAuth sign-in) plus a small program that runs on
-your computer. This repository holds **everything that runs on your computer**: the program, the
-installers and the browser extension, so you can read it before installing.
+your computer. This repository contains the [Windows 0.4.36 client](apps/agent/agent.mjs), the [installer](scripts/windows/instalador-exe/) and the [browser component](navegador/). The client source is available under the [Elastic License 2.0](LICENSE). Third-party components retain their own licenses.
+
+[Download for Windows](https://tcfraio.com.br/instalar.html#windows) · [Installer SHA-256](https://tcfraio.com.br/download/TCF-Raio-Instalar-0.4.36.exe.sha256)
+
+The Windows 0.4.36 installer is unsigned. Its SHA-256 is `a813a410c5f87d1b06ef2749dfeeb94e3a278cab1b2c61f1bc4191fb0ec32fb3`. If the checksum differs, do not run the file.
 
 - Works with **ChatGPT free or paid**, in the normal chat (not Codex, so your Codex limit stays untouched).
 - **Linux 64-bit** (Ubuntu, Debian and derivatives) and **Windows 10/11 64-bit**.
@@ -47,7 +50,7 @@ Do not use «Run as administrator». Prefer a two-click installer? Use the
 1. Downloads the TCF Raio package from `tcfraio.com.br`.
 2. Checks the package `sha256` before opening any file.
 3. Installs it in your user folder and opens the TCF Raio window.
-4. The window asks you to link the computer to your account (e-mail and a 6-digit code, no password).
+4. Select **Ligar este computador**. Confirm only if the account and the four digits match.
 
 </details>
 
@@ -129,7 +132,7 @@ copies of your files). Remove the Chrome extension at `chrome://extensions` › 
 
 **How much does it cost?** Free to start, no credit card: 20,000 actions in the first month. Plans at [tcfraio.com.br](https://tcfraio.com.br).
 
-**Does it work on Mac?** Not yet. Linux 64-bit and Windows 10/11 64-bit today.
+**Does it work on Mac?** A [test version for Mac](https://tcfraio.com.br/instalar.html#mac) is available for macOS 12 and later.
 
 **Is TCF Raio made by OpenAI?** No. It is an independent service made in Brazil. ChatGPT is a trademark of OpenAI.
 

@@ -1,0 +1,7 @@
+{
+  "name": "br.com.tcfraio.navegador",
+  "description": "TCF Raio: chave publica do programa para a extensao TCF Raio Navegador",
+  "path": "tcf-raio-navegador-nativo.bat",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://iioleahgjhiimbndaibfojkkbddpdloi/"]
+}

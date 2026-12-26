@@ -9,7 +9,7 @@ desktop = fs.BuildPath(program, "desktop.mjs")
 mode = ""
 If WScript.Arguments.Count > 0 Then
   Select Case WScript.Arguments(0)
-    Case "--segundo-plano", "--permissoes": mode = WScript.Arguments(0)
+    Case "--segundo-plano", "--permissoes", "--atualizado": mode = WScript.Arguments(0)
     Case Else: WScript.Quit 1
   End Select
 End If
@@ -26,7 +26,7 @@ For Each process In processes
 Next
 If already And mode = "--segundo-plano" Then WScript.Quit 0
 ' Já rodando: o ícone abre a janela do TCF Raio (Configurações), nunca uma aba nova do navegador.
-If already And mode = "" Then mode = "--permissoes"
+If already And (mode = "" Or mode = "--atualizado") Then mode = "--permissoes"
 shell.CurrentDirectory = program
 shell.Environment("PROCESS")("UV_THREADPOOL_SIZE") = "16"
 command = Chr(34) & runtime & Chr(34) & " " & Chr(34) & desktop & Chr(34)

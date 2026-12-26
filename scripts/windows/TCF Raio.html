@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pt-BR" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src file:; style-src 'sha256-/WfRw/mivWmY4LajqQ6SE7nkgaoFBXRg4hr4shxq1Cc='; script-src 'sha256-MQPwE2VX4elW+gHhm/m7gHfMaa+S3NF4d5si3BiiG1I='; connect-src http://127.0.0.1:*/abrir">
+<title>TCF Raio</title>
+<link rel="icon" href="tcf-raio.ico">
+<style>
+html{color-scheme:dark;background:#171717;color:#ececec;font:600 1.15rem/1.5 system-ui,sans-serif}
+body{margin:0;min-height:100vh;display:grid;place-content:center;justify-items:center}
+p{margin:.5em 0}
+</style>
+</head>
+<body>
+<svg aria-hidden="true" width="52" height="52" viewBox="0 0 24 24" fill="#ffcb05"><path d="M13 2.8L5 13.5h6l-1 7.7 8-10.7h-6z"/></svg>
+<p role="status">Abrindo o TCF Raio…</p>
+<p id="saida">Feche esta janela e abra o TCF Raio pelo atalho da área de trabalho.</p>
+<script>
+(function iniciar() {
+  const aviso = document.querySelector("#saida");
+  let fragmento = location.hash;
+  if (!fragmento) {
+    try { fragmento = sessionStorage.getItem("tcf-entrada"); } catch {}
+  }
+  const dados = /^#([1-9]\d{0,4})\.([a-f0-9]{48})$/.exec(fragmento);
+  if (!dados || Number(dados[1]) > 65535) {
+    aviso.hidden = false;
+    setTimeout(iniciar, 5000);
+    return;
+  }
+  if (location.hash) {
+    try {
+      sessionStorage.setItem("tcf-entrada", fragmento);
+      history.replaceState(null, "", location.href.split("#")[0]);
+    } catch {}
+  }
+  aviso.hidden = true;
+  const demora = setTimeout(() => { aviso.hidden = false; }, 60000);
+  const [, porta, codigo] = dados;
+  const abrir = "http://127.0.0.1:" + porta + "/abrir";
+
+  async function aguardarServidor() {
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(codigo));
+    const resumo = '"' + Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("") + '"';
+    let pausa = 500, prazo = 10000;
+    for (;;) {
+      try {
+        const resposta = await fetch(abrir, { method: "HEAD", credentials: "omit", redirect: "error",
+          cache: "no-store", signal: AbortSignal.timeout(prazo) });
+        if (resposta.status === 204 && resposta.headers.get("ETag") === resumo) {
+          clearTimeout(demora);
+          location.replace(abrir + "?t=" + codigo);
+          return;
+        }
+      } catch {}
+      await new Promise(resolve => setTimeout(resolve, pausa));
+      pausa = Math.min(5000, pausa * 2);
+      prazo = Math.min(240000, prazo * 2);
+    }
+  }
+  requestAnimationFrame(() => requestAnimationFrame(aguardarServidor));
+})();
+</script>
+</body>
+</html>

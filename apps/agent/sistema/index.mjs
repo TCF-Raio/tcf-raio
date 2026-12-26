@@ -1,19 +1,20 @@
 // Escolhe a camada do sistema operacional pelo process.platform (ou pelo parâmetro, nos
-// testes). Sistema desconhecido (inclusive o Mac, que ainda não tem camada): o agente
-// NÃO inicia. Nada aqui cai para o Linux por omissão.
+// testes). Sistema desconhecido: o agente NÃO inicia. Nada aqui cai para o Linux por omissão.
+// O Mac (darwin) tem camada própria (macos.mjs), conferida pelo mesmo contrato.
 import * as linux from "./linux.mjs";
 import * as windows from "./windows.mjs";
+import * as macos from "./macos.mjs";
 import { SistemaNaoSuportado, conferirContrato } from "./contrato.mjs";
 
 export { SistemaNaoSuportado, conferirContrato };
 
-const CAMADAS = { linux, win32: windows };
+const CAMADAS = { linux, win32: windows, darwin: macos };
 
 /** A camada conferida do sistema `plataforma`; lança SistemaNaoSuportado se não houver. */
 export function escolherSistema(plataforma = process.platform) {
   if (!Object.hasOwn(CAMADAS, plataforma))
     throw new SistemaNaoSuportado(
-      "O TCF Raio ainda não funciona neste sistema (" + String(plataforma) + "). Há versão para Linux e uma primeira versão para Windows; o Mac está a caminho.",
+      "O TCF Raio ainda não funciona neste sistema (" + String(plataforma) + "). Há versões para Linux, Windows e Mac.",
     );
   if (plataforma === "win32" && process.platform === "win32") windows.ativarExperimento();
   return conferirContrato(CAMADAS[plataforma]);

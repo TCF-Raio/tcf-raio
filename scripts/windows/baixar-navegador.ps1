@@ -3,7 +3,7 @@
 # Install-TcfChromium depois de abrir a janela. O botão «Tentar de novo» executa
 # o arquivo com -File, sem texto de comando colado na linha (o Defender acusou
 # Trojan:Win32/ClickFix nesse outro formato).
-# A barra de progresso do cmdlet de download leva minutos num arquivo de ~200 MB
+# A barra de progresso do cmdlet de download leva minutos num arquivo de ~366 MB
 # e, silenciada, não mostra nada. Aqui o download é em blocos, com percentual na
 # linha e no arquivo navegador-estado.json que a janela lê.
 
@@ -192,7 +192,7 @@ function Install-TcfChromium([string]$Root, [string]$Program) {
         else { New-Item -ItemType Directory -Path $parcial | Out-Null }
         $zip = Join-Path $parcial 'chrome-win.zip'
         $url = 'https://commondatastorage.googleapis.com/chromium-browser-snapshots/Win_x64/' + $config.revisao + '/chrome-win.zip'
-        Write-Host 'Baixando o navegador do TCF Raio (uns 200 MB)…'
+        Write-Host 'Baixando o navegador do TCF Raio (uns 366 MB)…'
         Write-TcfNavegadorEstado -Program $Program -Fase 'baixando' -Bytes 0 -Total 0
         Save-TcfChromiumZip -Url $url -Destination $zip -Program $Program
         Write-Host ''
