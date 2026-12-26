@@ -19,7 +19,7 @@ import { exigirSistema, sistema } from "./sistema/index.mjs";
 import { lerChamadaConcluida } from "./prova-chatgpt.mjs";
 import { ORIGENS_RENOMEADAS } from "../../packages/protocol/conexao.mjs";
 
-export const VERSION = "0.4.36";
+export const VERSION = "0.4.37";
 
 // Mesma prova de /login/device, com audiência própria. O prazo inclui a leitura do JSON.
 export async function conexaoChatGPTDesteComputador({ origin, device, privateKey, arquivos = false, origemOAuth, detalhar = false, fetch: fetchImpl = globalThis.fetch }) {
@@ -516,6 +516,7 @@ export async function runAgent(options = {}) {
       failures = 0,
       deadline = Date.now() + timing.pairWaitMs;
     // Pela janela: o dono clicou em «Vincular computador» e o navegador ainda não foi aberto.
+    let renovarSemAbrir = false;
     let wantBrowser = false, wantCode = false, vencidoSemVinculo = false;
     const emSilencioDesde = Date.now();
     const esperaSilenciosa = () =>
@@ -583,7 +584,9 @@ export async function runAgent(options = {}) {
         // Um bilhete vencido é renovado para este clique, sem reabrir a janela.
         if (opened >= timing.maxBrowserOpens) opened = 1;
       }
-      if (pairingWindow && (await takeRequest(REQUEST_MAX_AGE_MS, join(statePath, PEDIDO_LIGAR_COMPUTADOR)))) {
+      const renovar = camada.nome === "windows" && pairingWindow && await takeRequest(REQUEST_MAX_AGE_MS, join(statePath,"renovar-para-aba"));
+      if (pairingWindow && (renovar || await takeRequest(REQUEST_MAX_AGE_MS, join(statePath, PEDIDO_LIGAR_COMPUTADOR)))) {
+        renovarSemAbrir = renovar;
         // Só um sinal local: nenhum endereço ou código fornecido pela janela é usado.
         if (config?.pairState !== "confirming" && (!config?.claim || config.expires <= Date.now())) {
           wantBrowser = false;
@@ -695,7 +698,10 @@ export async function runAgent(options = {}) {
         wantCode = false;
         openedAt = Date.now();
         lastPoll = 0;
-        try {
+        if (renovarSemAbrir) {
+          renovarSemAbrir = false;
+          config.pairMessage = "Clique em Ligar este computador para continuar na aba de instalação.";
+        } else try {
           // A origem vem do pacote/vínculo local. O código nunca vai em path ou query.
           const hasCode = typeof config.shortCode === "string" && /^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/.test(config.shortCode) && config.shortCode.length === 9;
           if (await openPairBrowser(hasCode ? config.origin + "/painel#vincular=" + config.shortCode : config.verification) === false)

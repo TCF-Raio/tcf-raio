@@ -9,10 +9,14 @@ O Bypass vale somente para esse processo de instalação. Não muda a política 
 Windows. Rode sem "Executar como administrador": instalador e agente recusam
 um token elevado. Não altera Defender ou UAC. O programa abre a janela do vínculo.
 
-1. Clique em Ligar este computador. O navegador padrão recebe o código preenchido.
-Se necessário, entre na conta certa e use o código da janela como alternativa.
-2. Clique em Sim, ligar este computador no site. Volte pelo ícone do raio.
-3. Confira conta, computador e os quatro dígitos nas duas telas. Se coincidirem,
+1. Clique em Ligar este computador. Volte à aba onde baixou o TCF Raio.
+2. Clique em Ligar nesta aba, confira a conta e escolha Encontrar neste computador.
+Se necessário, permita acesso à rede local só em https://tcfraio.com.br.
+Compare a marca com a da janela do programa. Se faltar ou for diferente, pare.
+Se fechou a aba ou o navegador bloqueou, use Outro jeito de ligar no programa
+e escolha Abrir no navegador padrão. Confira o perfil antes de continuar.
+3. Clique em Sim, ligar este computador no site. Volte pelo ícone do raio.
+4. Confira conta, computador e os quatro dígitos nas duas telas. Se coincidirem,
 clique em Permitir. Se houver diferença, clique em Cancelar e retome na conta certa.
 Aguarde a confirmação. Se a página perder a conexão, use Verificar novamente.
 Se o pedido vencer, gere um novo pela janela do TCF Raio.

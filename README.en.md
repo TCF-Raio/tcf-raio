@@ -13,11 +13,13 @@ organizes files, writes code, runs terminal commands and uses the browser on you
 your permission.
 
 It is a **remote MCP server** (Streamable HTTP, OAuth sign-in) plus a small program that runs on
-your computer. This repository contains the [Windows 0.4.36 client](apps/agent/agent.mjs), the [installer](scripts/windows/instalador-exe/) and the [browser component](navegador/). The client source is available under the [Elastic License 2.0](LICENSE). Third-party components retain their own licenses.
+your computer. This repository contains the [Windows 0.4.37 client](apps/agent/agent.mjs), the [installer](scripts/windows/instalador-exe/) and the [browser component](navegador/). The client source is available under the [Elastic License 2.0](LICENSE). Third-party components retain their own licenses.
 
-[Download for Windows](https://tcfraio.com.br/instalar.html#windows) · [Installer SHA-256](https://tcfraio.com.br/download/TCF-Raio-Instalar-0.4.36.exe.sha256)
+On Windows, click **Ligar este computador** in the app and return to the installation tab in the same browser profile. Choose **Ligar nesta aba** and **Encontrar neste computador**. Verify the matching marker in both windows and check the four digits before allowing the connection.
 
-The Windows 0.4.36 installer is unsigned. Its SHA-256 is `a813a410c5f87d1b06ef2749dfeeb94e3a278cab1b2c61f1bc4191fb0ec32fb3`. If the checksum differs, do not run the file.
+[Download for Windows](https://tcfraio.com.br/instalar.html#windows) · [Installer SHA-256](https://tcfraio.com.br/download/TCF-Raio-Instalar-0.4.37.exe.sha256)
+
+The Windows 0.4.37 installer is unsigned. Its SHA-256 is `3288fe1693e1840c42618aa3e8998c4e3e5bbbfdfb02cd4f1459bd51c1ef0e04`. If the checksum differs, do not run the file.
 
 - Works with **ChatGPT free or paid**, in the normal chat (not Codex, so your Codex limit stays untouched).
 - **Linux 64-bit** (Ubuntu, Debian and derivatives) and **Windows 10/11 64-bit**.

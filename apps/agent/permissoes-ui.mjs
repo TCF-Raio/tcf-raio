@@ -1,3 +1,4 @@
+import { vinculoNaAba } from "./vinculo-aba.mjs";
 import { consultaDoPainel } from "./consulta-chatgpt.mjs";
 // Página local de permissões do TCF Raio: um servidor só em 127.0.0.1, aberto pelo
 // menu «TCF Raio — Configurações», que mostra e grava permissoes.json. Nada daqui vai
@@ -186,6 +187,7 @@ export async function servePermissions({
     tempos.prova({inicioMs,duracaoMs:performance.now()-inicioMs,via:"avulsa",aprovada});
     return aprovada;
   };
+  const aba = windows && vinculoNaAba(async () => JSON.parse(await readFile(join(statePath,"vinculo.json"),"utf8")), provarConexao);
   const file = join(statePath, PERMISSIONS_FILE);
   const programaDir = dirname(logo);
   // Quem fechou o PowerShell no meio do download deixa a fase parada em «baixando» para sempre: sem
@@ -622,6 +624,12 @@ export async function servePermissions({
         }
         if (url.pathname === "/api/estado") {
           const estado = await situacao();
+          if (windows) {
+            if (estado.contaVinculo || !estado.codigoVinculo || !estado.agente) aba.parar();
+            estado.ligarNaAba = true;
+            estado.abaAtiva = aba.ativa();
+            estado.marcaAba = aba.marca(estado.codigoVinculo);
+          }
           estado.computador = hostname().slice(0, 80);
           res.once("finish", () => tempos.marco("primeiroEstado"));
           return json(res, 200, estado);
@@ -635,7 +643,7 @@ export async function servePermissions({
         return json(res, 200, await view());
       }
       if (req.method !== "POST" || req.headers.origin !== origin) return json(res, 403, { erro: "Pedido recusado." });
-      if (!["/api/verificar-conexao", "/api/teste-manual", "/api/fechar", "/api/saindo", "/api/permissoes", "/api/plugin-oficial", "/api/copiar-oficial", "/api/conectar-navegador", "/api/conectar-navegador/cancelar", "/api/vincular", "/api/vinculo/ligar", "/api/vinculo/decidir", "/api/primeiros-passos", "/api/acesso-escolhido", "/api/navegador/tentar"].includes(url.pathname))
+      if (!["/api/verificar-conexao", "/api/teste-manual", "/api/fechar", "/api/saindo", "/api/permissoes", "/api/plugin-oficial", "/api/copiar-oficial", "/api/conectar-navegador", "/api/conectar-navegador/cancelar", "/api/vincular", "/api/vinculo/ligar", "/api/vinculo/aba", "/api/vinculo/renovar", "/api/vinculo/decidir", "/api/primeiros-passos", "/api/acesso-escolhido", "/api/navegador/tentar"].includes(url.pathname))
         return json(res, 404, { erro: "Não encontrado." });
       let size = 0;
       const chunks = [];
@@ -835,9 +843,18 @@ export async function servePermissions({
         renovar();
         return json(res, 200, { ok: true });
       }
-      if (url.pathname === "/api/vincular" || url.pathname === "/api/vinculo/ligar") {
+      if (windows && url.pathname === "/api/vinculo/aba") {
+        const estado = await situacao();
+        if (estado.agente && estado.codigoVinculo && !estado.contaVinculo && !estado.confirmandoVinculo) {
+          if (aba.ativa() || await aba.abrir()) return json(res, 200, { pronta: true });
+        }
+        return json(res, 409, { erro: "Não foi possível preparar a aba. Tente novamente ou use Outro jeito de ligar." });
+      }
+      if (url.pathname === "/api/vincular" || url.pathname === "/api/vinculo/ligar" ||
+          (windows && url.pathname === "/api/vinculo/renovar")) {
+        if (windows) aba.parar();
         // O agente (que espera o vínculo) é quem abre o navegador: o endereço nunca vem da tela.
-        const pedido = join(statePath, url.pathname === "/api/vinculo/ligar" ? PEDIDO_LIGAR_COMPUTADOR : PEDIDO_VINCULAR);
+        const pedido = join(statePath, url.pathname === "/api/vincular" ? PEDIDO_VINCULAR : url.pathname === "/api/vinculo/renovar" ? "renovar-para-aba" : PEDIDO_LIGAR_COMPUTADOR);
         // O agente que espera o vínculo consome o pedido em ~1 s. Um pedido anterior ainda no disco depois de 5 s
         // quer dizer que ninguém atende: o PID gravado é de outro processo (o Windows reutiliza números).
         const orfao = await stat(pedido).then((info) => Date.now() - info.mtimeMs > 5000, () => false);
@@ -913,6 +930,7 @@ export async function servePermissions({
   function close() {
     if (closing) return;
     closing = true;
+    if (windows) aba.parar();
     clearTimeout(idle);
     clearTimeout(absolute);
     clearInterval(beat);
@@ -1621,6 +1639,16 @@ const SCRIPT = `(async () => {
         $("[data-vincular-status]").hidden = true; avisoSome = false;
       } else if (estado.codigoVinculo && codigoMudou) avisoSome = true;
     }
+    if (estado.ligarNaAba) {
+      const dica = $("[data-dica-vinculo]");
+      dica.textContent = "Continue na aba onde baixou o TCF Raio. Fechou a aba? Use Outro jeito de ligar.";
+      $("[data-vincular]").textContent = "Abrir no navegador padrão";
+      if ((estado.abaAtiva || estado.marcaAba) && !contaVinculo && !estado.vinculado) {
+        dica.hidden = true;
+        $("[data-vincular-status]").hidden = false;
+        $("[data-vincular-status]").textContent = estado.marcaAba ? "Marca da aba: " + estado.marcaAba + ". Se for igual, confirme no site." : "Volte à aba de instalação e clique em Ligar nesta aba. Se o navegador pedir, permita o acesso à rede local somente no site do TCF Raio.";
+      }
+    }
     if (anterior !== contaVinculo?.id || (decisaoLocal && estado.mensagemVinculo !== decisaoLocal.mensagem)) {
       decisaoLocal = null;
       for (const seletor of ["[data-permitir-vinculo]", "[data-cancelar-vinculo]"]) $(seletor).disabled = false;
@@ -1703,6 +1731,16 @@ const SCRIPT = `(async () => {
     if (over || ligar.disabled) return;
     ligar.disabled = true;
     try {
+      if (ultimoEstado?.ligarNaAba && !ultimoEstado.confirmandoVinculo) {
+        if (!ultimoEstado.codigoVinculo || !ultimoEstado.agente || ultimoEstado.renovarCodigo) {
+          const renovado = await call("/api/vinculo/renovar", {});
+          tratarRespostaVinculo(renovado, ligar, "Aguarde o código e clique em Ligar este computador.");
+          return;
+        }
+        await call("/api/vinculo/aba", {});
+        tratarRespostaVinculo(ultimoEstado, ligar, "Volte à aba de instalação e clique em Ligar nesta aba.");
+        return;
+      }
       const estado = await call("/api/vinculo/ligar", {});
       tratarRespostaVinculo(estado, ligar, "Abrindo o site no seu navegador…");
     } catch (failure) {
@@ -1737,7 +1775,7 @@ const SCRIPT = `(async () => {
     if (over || vincular.disabled) return;
     vincular.disabled = true;
     try {
-      const estado = await call("/api/vincular", {});
+      const estado = await call(ultimoEstado?.ligarNaAba ? "/api/vinculo/ligar" : "/api/vincular", {});
       tratarRespostaVinculo(estado, vincular, "Abrindo o navegador… Entre com o seu e-mail lá e depois volte: esta janela continua sozinha.");
     } catch (failure) {
       vincularStatus.textContent = failure.message;
