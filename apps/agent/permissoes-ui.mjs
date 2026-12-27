@@ -268,6 +268,7 @@ export async function servePermissions({
   // A página recebe apenas uma marca aleatória desta janela, sem identificador de conta ou chave.
   const lerVinculo = estadoDoVinculo();
 
+  let tentativaAutomatica;
   async function situacao(comAba = false) {
     let vinculo = null;
     try {
@@ -625,7 +626,14 @@ export async function servePermissions({
           return json(res, 200, { ok: true, ...((await verificarConexao.invalidada()) && { limparConsulta: true }), marca: req.headers["x-tcf-abertura"] === "1" ? undefined : await mark() });
         }
         if (url.pathname === "/api/estado") {
-          const estado = await situacao(true);
+          let estado = await situacao(true);
+          // Só a UI local autenticada prepara a escuta, uma vez por convite.
+          // Voltar, falhar ou expirar nunca dispara uma nova tentativa silenciosa.
+          if (windows && estado.agente && estado.codigoVinculo && !estado.contaVinculo &&
+              !estado.etapaAba && tentativaAutomatica !== estado.codigoVinculo) {
+            tentativaAutomatica = estado.codigoVinculo;
+            if (await aba.abrir()) estado = await situacao(true);
+          }
           estado.computador = hostname().slice(0, 80);
           res.once("finish", () => tempos.marco("primeiroEstado"));
           return json(res, 200, estado);
@@ -1588,6 +1596,15 @@ const montarScript = windows => `(async () => {
     }
     return false;
   }
+  function restaurarDecisao() {
+    const painel = $("#decisao-aba");
+    if (!painel) return;
+    ligar.parentElement.after($("[data-conta-vinculo]"));
+    $("[data-dica-vinculo]").before(vincularStatus);
+    painel.remove();
+    document.documentElement.classList.remove("aba-em-curso");
+    window.tcfRaioJanela?.lateralVinculo?.(false);
+  }
   let consultandoEstado = false, decisaoLocal = null;
   async function olharEstado(primeira) {
     if (consultandoEstado || over) return;
@@ -1617,12 +1634,20 @@ const montarScript = windows => `(async () => {
     if (primeira || semVinculo) acessoOlhar(estado);
     const codigoMudou = codigoAnterior !== estado.codigoVinculo;
     codigoAnterior = estado.codigoVinculo;
-    $("[data-ligar-computador]").hidden = Boolean(estado.contaVinculo || (estado.confirmandoVinculo && estado.agente));
+    const pronta = estado.ligarNaAba && estado.etapaAba?.fase === "espera" &&
+      !estado.contaVinculo && !estado.confirmandoVinculo && !estado.vinculado;
+    const esconder = Boolean(pronta || estado.contaVinculo || (estado.confirmandoVinculo && estado.agente));
+    if (ligar.hidden !== esconder) ligar.hidden = esconder;
     $("[data-reserva-vinculo]").hidden = Boolean(estado.confirmandoVinculo || estado.contaVinculo);
-    $("[data-dispositivo]").textContent = estado.computador || "";
-    $("[data-vinculo-titulo]").textContent = estado.contaVinculo ? "Confira a conta e os quatro dígitos" : estado.confirmandoVinculo ? "Confirmando o vínculo" : "Vincule este computador";
-    $("[data-dica-vinculo]").hidden = Boolean(estado.contaVinculo || estado.confirmandoVinculo || estado.mensagemVinculo || estado.renovarCodigo);
-    $("[data-ligar-computador]").textContent = estado.confirmandoVinculo ? "Continuar" : estado.renovarCodigo ? "Gerar novo código" : "Ligar este computador";
+    const dispositivo = $("[data-dispositivo]");
+    if (dispositivo.textContent !== (estado.computador || "")) dispositivo.textContent = estado.computador || "";
+    const tituloVinculo = $("[data-vinculo-titulo]");
+    const tituloAtual = pronta ? "Pronto para vincular" : estado.contaVinculo ? "Confira a conta e os quatro dígitos" : estado.confirmandoVinculo ? "Confirmando o vínculo" : "Vincule este computador";
+    if (tituloVinculo.textContent !== tituloAtual) tituloVinculo.textContent = tituloAtual;
+    $("[data-dica-vinculo]").hidden = Boolean(pronta || estado.contaVinculo || estado.confirmandoVinculo || estado.mensagemVinculo || estado.renovarCodigo);
+    const acao = estado.confirmandoVinculo ? "Continuar" : estado.renovarCodigo ? "Gerar novo código" :
+      estado.ligarNaAba && estado.codigoVinculo && !estado.etapaAba ? "Reativar" : "Ligar este computador";
+    if (!esconder && ligar.textContent !== acao) ligar.textContent = acao;
     $("[data-codigo-vinculo]").hidden = !estado.codigoVinculo || Boolean(estado.contaVinculo);
     $("[data-codigo-valor]").textContent = estado.codigoVinculo || "";
     contaVinculo = typeof estado.contaVinculo?.conferencia === "string" && /^[0-9]{4}$/.test(estado.contaVinculo.conferencia) && estado.contaVinculo.conferencia.length === 4 ? estado.contaVinculo : null;
@@ -1654,11 +1679,32 @@ const montarScript = windows => `(async () => {
       } else if (estado.codigoVinculo && codigoMudou) avisoSome = true;
     }
     if (estado.ligarNaAba) {
-      const dica = $("[data-dica-vinculo]");
-      dica.textContent = "Continue na aba onde baixou o TCF Raio. Fechou a aba? Use Outro jeito de ligar.";
-      $("[data-vincular]").textContent = "Abrir no navegador padrão";
-      if (estado.etapaAba && !etapaAba) etapaAba = criarEtapa();
-      etapaAba?.atualizar(estado.etapaAba);
+      if (!$("[data-aviso-perfil]")) {
+        $("[data-dica-vinculo]").textContent = "Continue na aba onde baixou o TCF Raio. Fechou a aba? Use Outro jeito de ligar.";
+        $("[data-vincular]").textContent = "Abrir no navegador padrão";
+        const avisoPerfil = document.createElement("p");
+        avisoPerfil.dataset.avisoPerfil = "";
+        avisoPerfil.textContent = "O navegador padrão pode abrir outra conta ou perfil. Confira seu e-mail antes de continuar.";
+        $("[data-vincular]").parentElement.before(avisoPerfil);
+      }
+      mostrarEspera(Boolean(pronta));
+      if (estado.etapaAba && !pronta && !etapaAba) etapaAba = criarEtapa();
+      if (contaVinculo) {
+        $("[data-conta-conferencia]").textContent = "O site também mostra " + contaVinculo.conferencia + "? Se for diferente, cancele.";
+        etapaAba?.sair(true);
+      }
+      else etapaAba?.atualizar(pronta ? null : estado.etapaAba);
+      if (window.tcfRaioJanela?.lateralVinculo && Boolean(contaVinculo) !== Boolean($("#decisao-aba"))) {
+        if (contaVinculo) {
+          const painel = document.createElement("section");
+          painel.id = "decisao-aba";
+          painel.setAttribute("aria-label","Confirme no computador");
+          document.body.append(painel);
+          painel.append($("[data-conta-vinculo]"),vincularStatus);
+          document.documentElement.classList.add("aba-em-curso");
+          window.tcfRaioJanela.lateralVinculo("decisao");
+        } else restaurarDecisao();
+      }
     }
     if (anterior !== contaVinculo?.id || (decisaoLocal && estado.mensagemVinculo !== decisaoLocal.mensagem)) {
       decisaoLocal = null;
@@ -1689,9 +1735,15 @@ const montarScript = windows => `(async () => {
     }
     if (contaVinculo && anterior !== contaVinculo.id) {
       show("vincular");
+      if ($("#decisao-aba")) {
+        const pergunta = $("[data-conta-pergunta]");
+        pergunta.tabIndex = -1;
+        pergunta.focus({preventScroll:true});
+      } else {
       $("[data-conta-vinculo]").scrollIntoView?.({ block: "center" });
       $("[data-vinculo-titulo]").tabIndex = -1;
       $("[data-vinculo-titulo]").focus?.({ preventScroll: true });
+      }
     }
     if (primeira) {
       situacaoPronta = true;
@@ -1745,7 +1797,11 @@ const montarScript = windows => `(async () => {
       if (ultimoEstado?.ligarNaAba && !ultimoEstado.confirmandoVinculo) {
         if (!ultimoEstado.codigoVinculo || !ultimoEstado.agente || ultimoEstado.renovarCodigo) {
           const renovado = await call("/api/vinculo/renovar", {});
-          tratarRespostaVinculo(renovado, ligar, "Aguarde o código e clique em Ligar este computador.");
+          tratarRespostaVinculo(renovado, ligar, "Aguarde o código e volte à aba de instalação.");
+          return;
+        }
+        if (ultimoEstado.etapaAba?.fase === "espera") {
+          ligar.disabled = false;
           return;
         }
         versaoAba++;
@@ -1755,8 +1811,18 @@ const montarScript = windows => `(async () => {
           if (over || ultimoEstado.codigoVinculo !== codigo || ultimoEstado.contaVinculo) return;
           pararInicio();
           avisoAte = 0;
-          if (!etapaAba) etapaAba = criarEtapa();
-          etapaAba.atualizar(resposta.etapaAba,true);
+          if (resposta.etapaAba.fase === "espera") {
+            ultimoEstado.etapaAba = resposta.etapaAba;
+            ligar.hidden = true;
+            $("[data-dica-vinculo]").hidden = true;
+            $("[data-vinculo-titulo]").textContent = "Pronto para vincular";
+            mostrarEspera(true);
+            etapaAba?.sair();
+            window.tcfRaioJanela?.minimizar?.();
+          } else {
+            if (!etapaAba) etapaAba = criarEtapa();
+            etapaAba.atualizar(resposta.etapaAba,true);
+          }
         } catch (erro) {
           if (etapaAba?.visivel()) etapaAba.erro(erro.message);
           else throw erro;
@@ -2487,6 +2553,7 @@ const montarScript = windows => `(async () => {
     if (over) return;
     manualSair();
     etapaAba?.sair();
+    restaurarDecisao();
     over = true;
     locked = true;
     clearInterval(alive);

@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { createHash, createHmac } from "node:crypto";
 import { SITE } from "../../packages/protocol/conexao.mjs";
 
-// Janela curta aberta pelo usuário. Não publica o bilhete, o código ou a chave do agente.
+// Escuta limitada ao convite. Só uma prova local inicia a comparação. Não publica o bilhete, o código ou a chave do agente.
 export function vinculoNaAba(ler, mesmoUsuario) {
   let atual, expirada, sequencia = 0;
   const restante = a => Math.max(0,Math.min(a.ate - performance.now(), a.fim - Date.now()));
@@ -47,7 +47,7 @@ export function vinculoNaAba(ler, mesmoUsuario) {
       if (a !== atual) return false;
       if (!valida(v)) { atual = undefined; return false; }
       a.convite = { id:++sequencia, verification:v.verification, device:v.device, shortCode:v.shortCode };
-      const prazo = Math.min(90000, v.expires - Date.now());
+      const prazo = v.expires - Date.now();
       a.ate = performance.now() + prazo;
       a.fim = Date.now() + prazo;
       const server = a.server = createServer({maxHeaderSize:4096,requestTimeout:4000}, async (req,res) => {
@@ -74,7 +74,16 @@ export function vinculoNaAba(ler, mesmoUsuario) {
           const chave = createHash("sha256").update(new URL(v.verification).searchParams.get("ticket")).digest();
           const prova = createHmac("sha256",chave).update("tcf-aba-v1:"+desafio).digest("base64url");
           const numero = String(createHash("sha256").update(prova).digest().readUInt32BE(0) % 1000000).padStart(6,"0");
+          // A comparação não prolonga nem o convite nem o desafio do servidor.
+          const janela = Math.min(90000, restante(a), Number(desafio.split(".")[0]) - Date.now());
+          if (janela <= 0) return fim(409);
+          a.ate = performance.now() + janela;
+          a.fim = Date.now() + janela;
+          clearTimeout(a.timer);
+          a.timer = setTimeout(()=>vencer(a),janela);
           a.usada = true;
+          res.setHeader("Access-Control-Expose-Headers","X-TCF-Restante");
+          res.setHeader("X-TCF-Restante", String(Math.floor(restante(a))));
           res.writeHead(200,{"Cache-Control":"no-store","Content-Type":"application/json","Connection":"close"});
           res.end(JSON.stringify({device:v.device,prova}),()=>{
             if (a !== atual) return;

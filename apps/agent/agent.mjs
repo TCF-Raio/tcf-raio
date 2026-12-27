@@ -19,7 +19,7 @@ import { exigirSistema, sistema } from "./sistema/index.mjs";
 import { lerChamadaConcluida } from "./prova-chatgpt.mjs";
 import { ORIGENS_RENOMEADAS } from "../../packages/protocol/conexao.mjs";
 
-export const VERSION = "0.4.38";
+export const VERSION = "0.4.39";
 
 // Mesma prova de /login/device, com audiência própria. O prazo inclui a leitura do JSON.
 export async function conexaoChatGPTDesteComputador({ origin, device, privateKey, arquivos = false, origemOAuth, detalhar = false, fetch: fetchImpl = globalThis.fetch }) {
@@ -106,9 +106,10 @@ export async function removeOwnPidFile(pidFile, pid = process.pid) {
   }
 }
 
-export function openPermissionsProcess({ spawnImpl = spawn, log = console.error } = {}) {
+export function openPermissionsProcess({ spawnImpl = spawn, log = console.error, instalacao = false } = {}) {
   const entry = join(dirname(fileURLToPath(import.meta.url)), "desktop.mjs");
   const child = spawnImpl(process.execPath, [entry, "--permissoes"], {
+    ...(instalacao && { env: { ...process.env, TCF_INICIO_INSTALADOR: "1" } }),
     detached: true,
     stdio: "ignore",
     windowsHide: true,
@@ -263,14 +264,15 @@ export async function runAgent(options = {}) {
   const firstStepsShownPath = join(statePath, "primeiros-passos-mostrados");
   let windowShownThisRun = false, lastShowWindow = 0;
   // A janela do TCF Raio na tela: a que já existe vem para a frente; sem ela, abre uma.
-  async function showWindow() {
+  async function showWindow(instalacao = false) {
     let naFrente = false;
     try {
       naFrente = Boolean(await bringWindow(statePath));
     } catch {}
     if (!naFrente) {
       try {
-        await openPermissions();
+        if (instalacao) await openPermissions({ instalacao:true });
+        else await openPermissions();
       } catch (error) {
         log("Não foi possível mostrar a janela do TCF Raio (" + error.message + "). Abra pelo menu de aplicativos.");
         return false;
@@ -549,7 +551,7 @@ export async function runAgent(options = {}) {
       // Quando já existe janela do TCF Raio aberta (ex.: partida manual pela janela), traz para a frente.
       if (aproveitarJanela) { aproveitarJanela = false; telaMostrada = true; return; }
       if (opened === 1) {
-        const abriu = await showWindow();
+        const abriu = await showWindow(camada.nome === "windows" && argv.includes("--instalacao") && !config?.claim && Boolean(config?.shortCode));
         if (abriu) telaMostrada = true;
         return abriu;
       }
@@ -684,7 +686,7 @@ export async function runAgent(options = {}) {
           continue;
         }
         await show();
-        log(pairingWindow ? "Clique em Ligar este computador na janela do TCF Raio." : "Confirme o vínculo deste computador no navegador.");
+        log(pairingWindow && camada.nome === "windows" ? "Volte à aba de instalação e clique em Vincular este computador." : pairingWindow ? "Clique em Ligar este computador na janela do TCF Raio." : "Confirme o vínculo deste computador no navegador.");
       } else if (opened === 0) {
         await show();
       }
@@ -700,7 +702,7 @@ export async function runAgent(options = {}) {
         lastPoll = 0;
         if (renovarSemAbrir) {
           renovarSemAbrir = false;
-          config.pairMessage = "Clique em Ligar este computador para continuar na aba de instalação.";
+          config.pairMessage = "Na aba de instalação, clique em Vincular este computador.";
         } else try {
           // A origem vem do pacote/vínculo local. O código nunca vai em path ou query.
           const hasCode = typeof config.shortCode === "string" && /^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/.test(config.shortCode) && config.shortCode.length === 9;

@@ -212,7 +212,7 @@ Section "TCF Raio"
     ${If} $R4 == "atualizado"
       StrCpy $TextoFinal "O TCF Raio foi atualizado para a versão ${VERSAO}. O que já estava configurado neste computador foi mantido.$\r$\n$\r$\nA janela de Configurações do TCF Raio já abriu."
     ${Else}
-      StrCpy $TextoFinal "O TCF Raio foi instalado para o seu usuário do Windows.$\r$\n$\r$\nA janela do TCF Raio já abriu: siga as instruções nela para ligar este computador à sua conta."
+      StrCpy $TextoFinal "O TCF Raio foi instalado para o seu usuário do Windows.$\r$\n$\r$\nO TCF Raio inicia minimizado. No site, clique em Vincular este computador."
     ${EndIf}
     ${If} $R5 != ""
       StrCpy $TextoFinal "$TextoFinal$\r$\n$\r$\nAviso: $R5"

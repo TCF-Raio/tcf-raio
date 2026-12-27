@@ -7,18 +7,14 @@ No PowerShell, na pasta extraída, execute:
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\instalar.ps1
 O Bypass vale somente para esse processo de instalação. Não muda a política do
 Windows. Rode sem "Executar como administrador": instalador e agente recusam
-um token elevado. Não altera Defender ou UAC. O programa abre a janela do vínculo.
+um token elevado. Não altera Defender ou UAC. O programa inicia automaticamente.
 
-1. Clique em Ligar este computador. O programa mostrará o tempo restante.
-Volte à aba onde baixou o TCF Raio. Se a busca expirar, clique em Reativar.
-2. Clique em Ligar nesta aba, confira a conta e escolha Encontrar neste computador.
+1. Volte à aba de instalação e clique em Vincular este computador.
 Se necessário, permita acesso à rede local só em https://tcfraio.com.br.
-Compare a marca com a da janela do programa. Se faltar ou for diferente, pare.
-Se fechou a aba ou o navegador bloqueou, volte ao programa, escolha Voltar e usar código,
-abra Outro jeito de ligar
-e escolha Abrir no navegador padrão. Confira o perfil antes de continuar.
-3. Clique em Sim, ligar este computador no site. Volte pelo ícone do raio.
-4. Confira conta, computador e os quatro dígitos nas duas telas. Se coincidirem,
+2. Compare a marca com a do programa. Se faltar ou for diferente, pare.
+Se forem iguais, clique em A marca confere no site.
+Se precisar, abra o TCF Raio pelo menu Iniciar e use o código no site.
+3. Confira conta, computador e os quatro dígitos nas duas telas. Se coincidirem,
 clique em Permitir. Se houver diferença, clique em Cancelar e retome na conta certa.
 Aguarde a confirmação. Se a página perder a conexão, use Verificar novamente.
 Se o pedido vencer, gere um novo pela janela do TCF Raio.

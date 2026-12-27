@@ -180,8 +180,8 @@ function Install-TcfRaio {
             Start-Process -FilePath $wscript -ArgumentList ('"' + $launcher + '" --atualizado') -WorkingDirectory $program
             Write-Host 'TCF Raio atualizado. Abrindo Configuracoes para voce continuar.'
         } else {
-            Start-Process -FilePath $wscript -ArgumentList ('"' + $launcher + '"') -WorkingDirectory $program
-            Write-Host 'Abrindo a janela do TCF Raio. Siga as instrucoes para vincular este computador.'
+            Start-Process -FilePath $wscript -ArgumentList ('"' + $launcher + '" --instalacao') -WorkingDirectory $program
+            Write-Host 'Abrindo a janela do TCF Raio. Volte a aba de instalacao e clique em Vincular este computador.'
         }
     }
     Write-Host 'Conferindo o navegador'

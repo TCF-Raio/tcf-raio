@@ -455,7 +455,7 @@ try {
         Set-TcfLayout 'texto' 400
         $U.Titulo.Text = 'Instalar o TCF Raio'
         $U.Frase.Text = 'Instala o programa e, na primeira vez, baixa a janela e o navegador que ele usa (cerca de 500 MB). Leva alguns minutos.'
-        $U.Frase2.Text = 'No fim, a janela do TCF Raio abre sozinha.'
+        $U.Frase2.Text = 'Após instalar, volte à aba Instalar o TCF Raio e clique em Vincular este computador.'
         $U.Frase2.Visibility = 'Visible'
         Set-TcfBotoes 'Instalar' 'Cancelar' $false $true
         if ($Versao) { $U.Rodape.Text = 'Versão ' + $Versao }
@@ -485,7 +485,7 @@ try {
         if ($E.aviso) {
             # Há um aviso para ler: a janela fica até a pessoa fechar.
             Set-TcfLayout 'erro' 488
-            $U.OQue.Text = $(if ($E.atualizado) { 'O TCF Raio foi atualizado e a janela dele abriu.' } else { 'O TCF Raio foi instalado e a janela dele abriu.' })
+            $U.OQue.Text = $(if ($E.atualizado) { 'O TCF Raio foi atualizado e a janela dele abriu.' } else { 'O TCF Raio inicia minimizado. No site, clique em Vincular este computador.' })
             $U.RotuloPassos.Text = 'Um aviso'
             $U.Passos.Children.Clear()
             [void]$U.Passos.Children.Add((New-TcfParagrafo $E.aviso))
@@ -507,10 +507,10 @@ try {
             return
         }
         Set-TcfLayout 'texto' 300
-        $U.Frase.Text = $(if ($E.atualizado) { "O TCF Raio foi atualizado.`nA janela dele abriu." } else { 'A janela do TCF Raio abriu.' })
+        $U.Frase.Text = $(if ($E.atualizado) { "O TCF Raio foi atualizado.`nA janela dele abriu." } else { 'O TCF Raio inicia minimizado. No site, clique em Vincular este computador.' })
         Set-TcfBotoes '' '' $false $false
         Start-TcfAnimacao $U.Raio ([Windows.UIElement]::OpacityProperty) 0.92 700
-        # Fecha sozinha: a janela do TCF Raio é que importa agora. Se o Windows deixou esta na frente,
+        # Fecha sozinha para liberar a aba de instalação. Se o Windows deixou esta na frente,
         # ela mostra o «Pronto» por um instante e fecha sem alterar a janela que a pessoa escolheu.
         $E.fecharEm = [DateTime]::UtcNow.AddMilliseconds($(if ($janela.IsActive) { 2600 } else { 900 }))
     }
@@ -765,7 +765,7 @@ try {
             if ($E.prazo -and $feito -lt $total) { $extra += '  ·  ' + $E.prazo }
             Set-TcfEtapaTexto $extra
             if ($feito -ge $total) { $E.baixou = $true; $E.baixando = $false; Set-TcfBarra 4 1; Start-TcfPulso 4; Set-TcfEtapaTexto ''; Set-TcfFrase 'Preparando o navegador…' }
-            elseif ($obs.janela) { Set-TcfFrase 'A janela do TCF Raio já abriu. Terminando de baixar o navegador dele…' }
+            elseif ($obs.janela) { Set-TcfFrase 'O TCF Raio iniciou. Terminando de baixar o navegador dele…' }
             else { Set-TcfFrase 'Baixando o navegador que o TCF Raio usa…' }
             return
         }

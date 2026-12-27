@@ -1207,7 +1207,10 @@ function abrirJanelaVidro(url, electron, opcoes) {
   if (filho.pid) {
     try { registrarPid?.(filho.pid); }
     catch (erro) { registro.vidro = false; filho.kill(); throw erro; }
-    try { trazerParaFrente(filho.pid, { spawnImpl, env }); } catch {}
+    // O auxiliar chama SW_RESTORE mesmo depois de ready-to-show minimizar o painel.
+    if (env.TCF_INICIO_INSTALADOR !== "1") {
+      try { trazerParaFrente(filho.pid, { spawnImpl, env }); } catch {}
+    }
   }
   return registro;
 }
@@ -1230,15 +1233,16 @@ function abrirJanelaComum(url, { spawnImpl = spawn, env = process.env, existe = 
   // A janela nasce pela entrada HTTP do próprio programa. Nascer por arquivo local foi provado na
   // VM em 15/12/2026 e ficou pior (branco igual, caminho do arquivo no título, «Translate» do Edge).
   const app = new URL(url).href;
+  const instalacao = env.TCF_INICIO_INSTALADOR === "1";
   const child = spawnImpl(
     programa,
-    ["--app=" + app, "--window-name=TCF Raio", "--force-dark-mode", "--window-size=900,660", "--user-data-dir=" + w.join(pastaRaio(env), PERFIL_DA_JANELA), "--no-first-run", "--no-default-browser-check", "--disable-features=Translate,TranslateUI,msEdgeTranslate"],
+    ["--app=" + app, ...(instalacao ? ["--start-minimized"] : []), "--window-name=TCF Raio", "--force-dark-mode", "--window-size=900,660", "--user-data-dir=" + w.join(pastaRaio(env), PERFIL_DA_JANELA), "--no-first-run", "--no-default-browser-check", "--disable-features=Translate,TranslateUI,msEdgeTranslate"],
     { stdio: "ignore", detached: true, windowsHide: false },
   );
   child.on("error", () => abrirEndereco(url, { spawnImpl, env }));
   child.unref();
   if (child.pid) { try { registrarPid?.(child.pid); } catch {} }
-  trazerParaFrente(child.pid, { spawnImpl, env });
+  if (!instalacao) trazerParaFrente(child.pid, { spawnImpl, env });
   return Number.isSafeInteger(child.pid) && child.pid > 0 ? { pid: child.pid, arquivo: PID_DA_JANELA } : undefined;
 }
 

@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld("tcfRaioJanela", {
   porCima: (ligar) => ipcRenderer.send("tcf-por-cima", Boolean(ligar)),
   minimizar: () => ipcRenderer.send("tcf-minimizar"),
   ...(process.platform === "win32" && {lateralVinculo: ligar => {
-    if (typeof ligar === "boolean") ipcRenderer.send("tcf-lateral-vinculo",ligar);
+    if (typeof ligar === "boolean" || ligar === "decisao") ipcRenderer.send("tcf-lateral-vinculo",ligar);
   }}),
   // Cápsula do navegador: encolhe a janela para o canto (true) ou devolve o tamanho de antes (false).
   aoExpandir: (abrir) => ipcRenderer.on("tcf-expandir", () => abrir()),

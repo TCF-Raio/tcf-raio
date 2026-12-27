@@ -13,13 +13,13 @@ organizes files, writes code, runs terminal commands and uses the browser on you
 your permission.
 
 It is a **remote MCP server** (Streamable HTTP, OAuth sign-in) plus a small program that runs on
-your computer. This repository contains the [Windows 0.4.38 client](apps/agent/agent.mjs), the [installer](scripts/windows/instalador-exe/) and the [browser component](navegador/). The client source is available under the [Elastic License 2.0](LICENSE). Third-party components retain their own licenses.
+your computer. This repository contains the [Windows 0.4.39 client](apps/agent/agent.mjs), the [installer](scripts/windows/instalador-exe/) and the [browser component](navegador/). The client source is available under the [Elastic License 2.0](LICENSE). Third-party components retain their own licenses.
 
-On Windows, click **Ligar este computador**. The app shows the time left to continue in your browser. From the original installation tab, choose **Ligar nesta aba** and **Encontrar neste computador**. Compare the markers before confirming on the site. Check the account and the four digits before allowing access in the app. If the timer expires, click **Reativar**.
+After installing on Windows, choose **Vincular este computador** in the **Instalar o TCF Raio** tab. If the app covers that tab, choose **Continuar no navegador** in the app. Compare the markers in both windows before sending the request. Only approve in the app if the account, computer and four digits match.
 
-[Download for Windows](https://tcfraio.com.br/instalar.html#windows) · [Installer SHA-256](https://tcfraio.com.br/download/TCF-Raio-Instalar-0.4.38.exe.sha256)
+[Download for Windows](https://tcfraio.com.br/instalar.html#windows) · [Installer SHA-256](https://tcfraio.com.br/download/TCF-Raio-Instalar-0.4.39.exe.sha256)
 
-The Windows 0.4.38 installer is unsigned. Its SHA-256 is `8aabd3295ff1027040711b7e562bdbb56c0188be66e5b8c282ace95203c96207`. If the checksum differs, do not run the file.
+The Windows 0.4.39 installer is unsigned. Its SHA-256 is `23fabe23892ef74128b39a1194651e49eae95e44b6b28333f6bc129be79e3912`. If the checksum differs, do not run the file.
 
 - Works with **ChatGPT free or paid**, in the normal chat (not Codex, so your Codex limit stays untouched).
 - **Linux 64-bit** (Ubuntu, Debian and derivatives) and **Windows 10/11 64-bit**.

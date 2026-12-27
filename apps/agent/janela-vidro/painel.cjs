@@ -73,6 +73,7 @@ app.whenReady().then(() => {
   // Preferência lida uma vez: no modo reduzido a janela abre opaca, com fundo escuro.
   const transparenteNativo = MAC && nativeTheme?.prefersReducedTransparency !== true;
   const transparente = MAC ? transparenteNativo : TRANSPARENTE;
+  const instalacao = process.platform === "win32" && process.env.TCF_INICIO_INSTALADOR === "1";
   const janela = new BrowserWindow({
     width: largura, height: altura, minWidth: minimo[0], minHeight: minimo[1],
     x: Math.round(area.x + (area.width - largura) / 2), y: Math.round(area.y + (area.height - altura) / 2),
@@ -82,6 +83,7 @@ app.whenReady().then(() => {
     title: "TCF Raio",
     ...(process.env.TCF_JANELA_VIDRO_ICONE && existsSync(process.env.TCF_JANELA_VIDRO_ICONE) ? { icon: process.env.TCF_JANELA_VIDRO_ICONE } : {}),
     webPreferences: {
+      ...(instalacao && {backgroundThrottling:false}),
       contextIsolation: true, nodeIntegration: false, sandbox: true, preload: join(__dirname, "preload.cjs"),
       additionalArguments: [...(VIVO ? ["--tcf-fora-da-captura"] : []), ...(TRANSPARENTE ? [] : ["--tcf-janela-opaca"]), ...(PROVA ? ["--tcf-prova"] : []), ...(transparenteNativo ? ["--tcf-transparente-nativo"] : [])],
     },
@@ -120,6 +122,8 @@ app.whenReady().then(() => {
   janela.on("responsive", () => { clearTimeout(travamento); travamento = undefined; });
   janela.on("close", () => { fechamentoPedido = true; });
   janela.once("ready-to-show", () => {
+    // Manter o HWND observado pelo instalador, sem tomar o foco da aba.
+    if (instalacao && !antesDoVinculo) { janela.showInactive(); janela.minimize(); return; }
     if (painelAtivo || emCapsula) janela.showInactive(); else {
       janela.show();
       // Mac: aberta pelo agente (sem clique da pessoa) a janela nasceria atrás das outras. Só o painel parado,
@@ -223,11 +227,10 @@ app.whenReady().then(() => {
   function posicionarVinculo() {
     if (!antesDoVinculo || emCapsula || encerrando || janela.isDestroyed()) return;
     const area = monitorDaJanela().workArea;
-    const width = Math.min(344, Math.max(1, area.width - 24));
-    const height = Math.min(520, Math.max(1, area.height - 24));
-    encaixar({ x:area.x + 12, y:area.y + Math.floor((area.height - height)/2), width, height });
-    // Em telas estreitas, permita que o Chrome cubra o painel. Há um botão para minimizar.
-    janela.setAlwaysOnTop(area.width >= 1100 || painelAtivo);
+    const width = Math.min(antesDoVinculo.decisao ? 600 : 520, Math.max(1, area.width - 24));
+    const height = Math.min(antesDoVinculo.decisao ? 172 : 124, Math.max(1, area.height - 24));
+    encaixar({ x:area.x + Math.floor((area.width - width)/2), y:area.y + area.height - height - 10, width, height });
+    janela.setAlwaysOnTop(!antesDoVinculo.decisao || painelAtivo || antesDoVinculo.porCima);
   }
   function restaurarVinculo() {
     if (!antesDoVinculo || janela.isDestroyed()) return;
@@ -240,12 +243,18 @@ app.whenReady().then(() => {
   if (process.platform === "win32") {
     ipcMain.on("tcf-lateral-vinculo", (evento, ligar) => {
       if (!daPagina(evento) || evento.senderFrame !== janela.webContents.mainFrame ||
-          typeof ligar !== "boolean" || encerrando || emCapsula || janela.isDestroyed() ||
-          ligar === Boolean(antesDoVinculo)) return;
+          (typeof ligar !== "boolean" && ligar !== "decisao") || encerrando || emCapsula || janela.isDestroyed()) return;
+      if (ligar && antesDoVinculo?.decisao === (ligar === "decisao")) return;
       if (ligar) {
-        antesDoVinculo = { limites:janela.getBounds(), porCima:janela.isAlwaysOnTop() };
+        antesDoVinculo ??= { limites:janela.getBounds(), porCima:janela.isAlwaysOnTop() };
+        antesDoVinculo.decisao = ligar === "decisao";
         janela.setMinimumSize(1,1);
+        // Exibir sem ativar a janela durante a comparação. O agente pede foco na decisão.
+        if (janela.isMinimized()) janela.showInactive();
+        if (janela.isMinimized()) janela.restore();
         posicionarVinculo();
+        janela.showInactive();
+        janela.moveTop();
       } else restaurarVinculo();
       recortar();
       dizerLugar();
