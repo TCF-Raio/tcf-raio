@@ -60,9 +60,10 @@ export const ROTEIRO_ABA = String.raw`
       '<p>Use Alt + Tab para voltar ao navegador.</p>') +
     '<small>No Chrome, confira o pedido de acesso local de tcfraio.com.br.<br>Fechou a aba? Veja Outro jeito de ligar.</small>';
   $("[data-ligar-computador]").parentElement.before(esperaAba);
-  esperaAba.querySelector("button")?.addEventListener("click", () => {
-    if (!over && !esperaAba.hidden && ultimoEstado?.etapaAba?.fase === "espera")
-      window.tcfRaioJanela.minimizar();
+  // PROTEGIDO até este botão, inclusive. Só uma ação real na fase de espera inicia o avanço.
+  esperaAba.querySelector("button")?.addEventListener("click", evento => {
+    if (evento.isTrusted && !over && !esperaAba.hidden && ultimoEstado?.etapaAba?.fase === "espera")
+      window.tcfRaioJanela.minimizar("instalacao");
   });
   function mostrarEspera(ativa) {
     if (esperaAba.hidden === !ativa) return;

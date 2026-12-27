@@ -19,7 +19,7 @@ import { exigirSistema, sistema } from "./sistema/index.mjs";
 import { lerChamadaConcluida } from "./prova-chatgpt.mjs";
 import { ORIGENS_RENOMEADAS } from "../../packages/protocol/conexao.mjs";
 
-export const VERSION = "0.4.40";
+export const VERSION = "0.4.42";
 
 // Mesma prova de /login/device, com audiência própria. O prazo inclui a leitura do JSON.
 export async function conexaoChatGPTDesteComputador({ origin, device, privateKey, arquivos = false, origemOAuth, detalhar = false, fetch: fetchImpl = globalThis.fetch }) {

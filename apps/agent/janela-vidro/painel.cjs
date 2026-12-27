@@ -149,7 +149,66 @@ app.whenReady().then(() => {
   };
   ipcMain.on("tcf-lugar-agora", (evento) => { if (daPagina(evento)) dizerLugar(); });
   for (const quando of ["move", "moved", "resize", "show", "restore"]) janela.on(quando, dizerLugar);
-  ipcMain.on("tcf-minimizar", (evento) => { if (daPagina(evento)) janela.minimize(); });
+  // PROTEGIDO · 0.4.40. Mesma tela e ordem até o clique. Exceção privada só para avançar
+  // na aba que já está na frente. Sem teclas, troca de perfil, aprovação ou busca em outras janelas.
+  let avancando = false;
+  ipcMain.on("tcf-minimizar", (evento, alvo) => {
+    if (!daPagina(evento)) return;
+    const iniciar = alvo === "instalacao" && process.platform === "win32" &&
+      evento.senderFrame === janela.webContents.mainFrame && janela.isFocused() && !avancando;
+    janela.minimize();
+    if (!iniciar) return;
+    avancando = true;
+    try {
+      const bin = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      // O script é constante e não aceita URL, comando ou texto do renderizador.
+      // Se a aba não puder ser comprovada, permanece a opção manual original.
+      require("node:child_process").execFile(bin,
+        ["-NoProfile", "-NonInteractive", "-Command", String.raw`
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$ui=[Windows.Automation.AutomationElement]
+$type=[Windows.Automation.ControlType]
+$tree=[Windows.Automation.TreeScope]::Descendants
+$walker=[Windows.Automation.TreeWalker]::ControlViewWalker
+$url='https://tcfraio.com.br/instalar.html?passo=abrir#windows'
+function JanelaAtiva {
+ $el=$ui::FocusedElement
+ for($i=0;$i -lt 36 -and $el;$i++){
+  if($el.Current.ClassName -ceq 'Chrome_WidgetWin_1' -and $el.Current.ControlType -eq $type::Window){return $el}
+  $el=$walker.GetParent($el)
+ }
+}
+function Endereco($el){$el.GetCurrentPropertyValue([Windows.Automation.ValuePattern]::ValueProperty)}
+$janela=JanelaAtiva
+if(!$janela -or $janela.Current.Name -notmatch '^Instalar o TCF Raio(?: - |$)'){return}
+$chrome=Get-Process -Id $janela.Current.ProcessId
+$paths=@($env:ProgramFiles,([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')),$env:LOCALAPPDATA) | Where-Object {$_} | ForEach-Object {Join-Path $_ 'Google\Chrome\Application\chrome.exe'}
+if($chrome.ProcessName -ne 'chrome' -or $paths -notcontains $chrome.Path){return}
+$docType=New-Object Windows.Automation.PropertyCondition($ui::ControlTypeProperty,$type::Document)
+for($j=0;$j -lt 7;$j++){
+ $docs=$janela.FindAll($tree,$docType)
+ if($docs.Count){break}
+ Start-Sleep -Milliseconds 140
+}
+if($docs.Count -ne 1){return}
+$doc=$docs[0]
+function Confere {
+ $agora=JanelaAtiva
+ return ($agora -and [Windows.Automation.Automation]::Compare($janela,$agora) -and !$doc.Current.IsOffscreen -and $doc.Current.Name -ceq 'Instalar o TCF Raio' -and (Endereco $doc) -ceq $url)
+}
+if(!(Confere)){return}
+$nome='Continuar neste navegador'
+$alvos=$doc.FindAll($tree,(New-Object Windows.Automation.PropertyCondition($ui::NameProperty,$nome)))
+if($alvos.Count -ne 1){return}
+$b=$alvos[0]
+if($b.Current.ControlType -ne $type::Button -or !$b.Current.IsEnabled){return}
+$acao=$b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+if((Confere) -and $b.Current.Name -ceq $nome -and $b.Current.IsEnabled){$acao.Invoke()}
+`], { windowsHide: true, timeout: 4400, maxBuffer: 4096 },
+        () => { avancando = false; });
+    } catch { avancando = false; }
+  });
 
   // Fundo ao vivo: só a página local, no quadro principal, recebe a tela — e só a do monitor em que a janela está.
   const permiteCaptura = (conteudo, permissao, url, detalhes) => VIVO && conteudo === janela.webContents &&

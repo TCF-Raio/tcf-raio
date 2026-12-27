@@ -12,7 +12,9 @@ contextBridge.exposeInMainWorld("tcfRaioJanela", {
   // Só no ensaio: a página registra a taxa de quadros e o tempo de desenho no diário da janela.
   prova: process.argv.includes("--tcf-prova"),
   porCima: (ligar) => ipcRenderer.send("tcf-por-cima", Boolean(ligar)),
-  minimizar: () => ipcRenderer.send("tcf-minimizar"),
+  // Exceção pós-clique. Nenhum argumento livre passa para a janela nativa.
+  minimizar: (alvo) => alvo === "instalacao" && process.platform === "win32" && navigator.userActivation?.isActive
+    ? ipcRenderer.send("tcf-minimizar", "instalacao") : ipcRenderer.send("tcf-minimizar"),
   ...(process.platform === "win32" && {lateralVinculo: ligar => {
     if (typeof ligar === "boolean" || ligar === "decisao") ipcRenderer.send("tcf-lateral-vinculo",ligar);
   }}),
