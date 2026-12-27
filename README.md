@@ -22,24 +22,24 @@
 O **TCF Raio** liga a conversa comum do ChatGPT ao seu computador. Você pede no ChatGPT e ele organiza
 arquivos, programa, roda comandos e usa o navegador na sua máquina, com a sua permissão.
 
-## Cliente Windows 0.4.37
+## Cliente Windows 0.4.38
 
 Confira o [código do programa](apps/agent/agent.mjs), a [janela do aplicativo](apps/agent/janela-vidro/), o [instalador](scripts/windows/instalador-exe/) e o [componente do navegador](navegador/). O código do cliente é público sob a [Elastic License 2.0](LICENSE). Os componentes de terceiros mantêm suas licenças.
 
-No Windows, clique em **Ligar este computador** no programa e volte à aba de instalação no mesmo perfil. Selecione **Ligar nesta aba** e **Encontrar neste computador**. Confira a marca nas duas janelas e os quatro dígitos antes de permitir o vínculo.
+No Windows, clique em **Ligar este computador**. O aplicativo mostra quanto tempo resta para continuar no navegador. Na aba em que baixou o instalador, clique em **Ligar nesta aba** e depois em **Encontrar neste computador**. Compare a marca nas duas janelas antes de confirmar no site. Confira a conta e os quatro dígitos antes de permitir o vínculo no aplicativo. Se o tempo acabar, clique em **Reativar**.
 
-[Baixar para Windows](https://tcfraio.com.br/instalar.html#windows) · [SHA-256 do instalador 0.4.37](https://tcfraio.com.br/download/TCF-Raio-Instalar-0.4.37.exe.sha256)
+[Baixar para Windows](https://tcfraio.com.br/instalar.html#windows) · [SHA-256 do instalador 0.4.38](https://tcfraio.com.br/download/TCF-Raio-Instalar-0.4.38.exe.sha256)
 
 <details>
 <summary>Como conferir esta versão do Windows</summary>
 
 O instalador não tem assinatura digital. Compare o SHA-256 do arquivo baixado com o valor abaixo. Se houver diferença, não execute o arquivo.
 
-`3288fe1693e1840c42618aa3e8998c4e3e5bbbfdfb02cd4f1459bd51c1ef0e04`
+`8aabd3295ff1027040711b7e562bdbb56c0188be66e5b8c282ace95203c96207`
 
-O [pacote 0.4.37](https://tcfraio.com.br/download/tcf-raio-windows-0.4.37.zip) está incorporado no executável. Seu SHA-256 é `80468de83e29aaba8d865280983cb1f7655458ce1c8e95c9b04e29c4a90ce9e7`.
+O [pacote 0.4.38](https://tcfraio.com.br/download/tcf-raio-windows-0.4.38.zip) está incorporado no executável. Seu SHA-256 é `ec8bbec5f9c8c328eec66fc129c95bb82d8346ebb126a92ac79fd6684db51a29`.
 
-O [build do navegador](scripts/build-navegador.sh) usa a origem fixada e o patch da pasta `navegador`. O [build do cliente](scripts/build-agent-windows.sh) empacota o programa com Node.js 22.23.2 x64 e a extensão 2.3.1.53909. O [build do instalador](scripts/build-instalador-exe.sh) incorpora o ZIP. As datas dos arquivos e os nomes dos diretórios de compilação podem mudar o hash de um ZIP recriado. O número 0.4.37 identifica a distribuição **Windows**.
+O [build do navegador](scripts/build-navegador.sh) usa a origem fixada e o patch da pasta `navegador`. O [build do cliente](scripts/build-agent-windows.sh) empacota o programa com Node.js 22.23.2 x64 e a extensão 2.3.1.53909. O [build do instalador](scripts/build-instalador-exe.sh) incorpora o ZIP. As datas dos arquivos e os nomes dos diretórios de compilação podem mudar o hash de um ZIP recriado. O número 0.4.38 identifica a distribuição **Windows**.
 
 </details>
 

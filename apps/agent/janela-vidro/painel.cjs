@@ -218,6 +218,43 @@ app.whenReady().then(() => {
       janela.setBounds({ x, y, width, height });
     return { width, height };
   };
+  // O cliente só reposiciona a própria janela, nunca escolhe um navegador.
+  let antesDoVinculo = null;
+  function posicionarVinculo() {
+    if (!antesDoVinculo || emCapsula || encerrando || janela.isDestroyed()) return;
+    const area = monitorDaJanela().workArea;
+    const width = Math.min(344, Math.max(1, area.width - 24));
+    const height = Math.min(520, Math.max(1, area.height - 24));
+    encaixar({ x:area.x + 12, y:area.y + Math.floor((area.height - height)/2), width, height });
+    // Em telas estreitas, permita que o Chrome cubra o painel. Há um botão para minimizar.
+    janela.setAlwaysOnTop(area.width >= 1100 || painelAtivo);
+  }
+  function restaurarVinculo() {
+    if (!antesDoVinculo || janela.isDestroyed()) return;
+    const anterior = antesDoVinculo;
+    antesDoVinculo = null;
+    const {width,height} = encaixar(anterior.limites);
+    janela.setMinimumSize(Math.min(minimo[0],width),Math.min(minimo[1],height));
+    janela.setAlwaysOnTop(painelAtivo || anterior.porCima);
+  }
+  if (process.platform === "win32") {
+    ipcMain.on("tcf-lateral-vinculo", (evento, ligar) => {
+      if (!daPagina(evento) || evento.senderFrame !== janela.webContents.mainFrame ||
+          typeof ligar !== "boolean" || encerrando || emCapsula || janela.isDestroyed() ||
+          ligar === Boolean(antesDoVinculo)) return;
+      if (ligar) {
+        antesDoVinculo = { limites:janela.getBounds(), porCima:janela.isAlwaysOnTop() };
+        janela.setMinimumSize(1,1);
+        posicionarVinculo();
+      } else restaurarVinculo();
+      recortar();
+      dizerLugar();
+    });
+    janela.webContents.on("did-start-navigation", (_e,_url,mesmaPagina,principal)=>{
+      if (principal && !mesmaPagina && antesDoVinculo) restaurarVinculo();
+    });
+  }
+
   const encaixarCapsula = (canto = false) => {
     if (emCapsula && !janela.isDestroyed())
       encaixar({ ...janela.getBounds(), width: CAPSULA.largura, height: CAPSULA.altura }, CAPSULA.margem, canto);
@@ -231,6 +268,7 @@ app.whenReady().then(() => {
   });
   for (const quando of ["display-metrics-changed", "display-added", "display-removed"]) screen.on(quando, () => {
     encaixarCapsula();
+    posicionarVinculo();
     dizerLugar();
   });
   function expandirAoReabrir() {
@@ -248,6 +286,7 @@ app.whenReady().then(() => {
   let vigiaCapsula;
   ipcMain.on("tcf-compacto", (evento, ligar) => {
     if (!daPagina(evento) || typeof ligar !== "boolean" || emCapsula === ligar) return;
+    if (ligar) restaurarVinculo();
     emCapsula = ligar;
     if (ligar) {
       antesDaCapsula = janela.getBounds();

@@ -1,3 +1,4 @@
+import { ESTILO_ABA, ROTEIRO_ABA } from "./etapa-aba.mjs";
 import { vinculoNaAba } from "./vinculo-aba.mjs";
 import { consultaDoPainel } from "./consulta-chatgpt.mjs";
 // Página local de permissões do TCF Raio: um servidor só em 127.0.0.1, aberto pelo
@@ -162,7 +163,7 @@ export async function servePermissions({
   const janelaDeVidro = windows || Boolean(electron);
   const script = vidro ? SCRIPT_COM_GANCHO : SCRIPT;
   const jsVidro = vidro && janelaDeVidro ? scriptDoVidro(true, previa) : VIDRO_JS;
-  let scriptWindows = vidro && windows ? jsVidro + script : script;
+  let scriptWindows = vidro && windows ? jsVidro + comGancho(SCRIPT_WINDOWS) : SCRIPT_WINDOWS;
   const estilo = vidro ? ESTILO_PAINEL_VIDRO : STYLE;
   let headersWindows = vidro && windows ? cspWindows(estilo, scriptWindows, true) : WINDOWS_HEADERS;
 
@@ -267,7 +268,7 @@ export async function servePermissions({
   // A página recebe apenas uma marca aleatória desta janela, sem identificador de conta ou chave.
   const lerVinculo = estadoDoVinculo();
 
-  async function situacao() {
+  async function situacao(comAba = false) {
     let vinculo = null;
     try {
       vinculo = JSON.parse(await readFile(join(statePath, "vinculo.json"), "utf8"));
@@ -330,6 +331,7 @@ export async function servePermissions({
     const primeirosPassos = !(await stat(join(statePath, PRIMEIROS_PASSOS_FEITOS)).then(() => true, () => false));
     return {
       ...identidade,
+      ...(windows && comAba && { ligarNaAba:true, etapaAba:aba.estado(agente && identidade.codigoVinculo ? vinculo : null) }),
       agente,
       ultimaChamadaConcluida,
       primeirosPassos,
@@ -623,13 +625,7 @@ export async function servePermissions({
           return json(res, 200, { ok: true, ...((await verificarConexao.invalidada()) && { limparConsulta: true }), marca: req.headers["x-tcf-abertura"] === "1" ? undefined : await mark() });
         }
         if (url.pathname === "/api/estado") {
-          const estado = await situacao();
-          if (windows) {
-            if (estado.contaVinculo || !estado.codigoVinculo || !estado.agente) aba.parar();
-            estado.ligarNaAba = true;
-            estado.abaAtiva = aba.ativa();
-            estado.marcaAba = aba.marca(estado.codigoVinculo);
-          }
+          const estado = await situacao(true);
           estado.computador = hostname().slice(0, 80);
           res.once("finish", () => tempos.marco("primeiroEstado"));
           return json(res, 200, estado);
@@ -643,7 +639,7 @@ export async function servePermissions({
         return json(res, 200, await view());
       }
       if (req.method !== "POST" || req.headers.origin !== origin) return json(res, 403, { erro: "Pedido recusado." });
-      if (!["/api/verificar-conexao", "/api/teste-manual", "/api/fechar", "/api/saindo", "/api/permissoes", "/api/plugin-oficial", "/api/copiar-oficial", "/api/conectar-navegador", "/api/conectar-navegador/cancelar", "/api/vincular", "/api/vinculo/ligar", "/api/vinculo/aba", "/api/vinculo/renovar", "/api/vinculo/decidir", "/api/primeiros-passos", "/api/acesso-escolhido", "/api/navegador/tentar"].includes(url.pathname))
+      if (!["/api/verificar-conexao", "/api/teste-manual", "/api/fechar", "/api/saindo", "/api/permissoes", "/api/plugin-oficial", "/api/copiar-oficial", "/api/conectar-navegador", "/api/conectar-navegador/cancelar", "/api/vincular", "/api/vinculo/ligar", "/api/vinculo/aba", "/api/vinculo/voltar", "/api/vinculo/renovar", "/api/vinculo/decidir", "/api/primeiros-passos", "/api/acesso-escolhido", "/api/navegador/tentar"].includes(url.pathname))
         return json(res, 404, { erro: "Não encontrado." });
       let size = 0;
       const chunks = [];
@@ -843,10 +839,25 @@ export async function servePermissions({
         renovar();
         return json(res, 200, { ok: true });
       }
+      if (windows && url.pathname === "/api/vinculo/voltar") {
+        let id;
+        try { id = JSON.parse(Buffer.concat(chunks).toString("utf8")).id; } catch {}
+        const estado = await situacao(true);
+        if (!id || id !== estado.etapaAba?.id) return json(res,409,{erro:"A tentativa mudou."});
+        aba.parar();
+        return json(res,200,{ ok:true });
+      }
       if (windows && url.pathname === "/api/vinculo/aba") {
-        const estado = await situacao();
+        const estado = await situacao(true);
         if (estado.agente && estado.codigoVinculo && !estado.contaVinculo && !estado.confirmandoVinculo) {
-          if (aba.ativa() || await aba.abrir()) return json(res, 200, { pronta: true });
+          if (estado.etapaAba && estado.etapaAba.fase !== "expirada")
+            return json(res,200,{ etapaAba:estado.etapaAba });
+          if (await aba.abrir()) {
+            const fresco = await situacao(true);
+            if (fresco.etapaAba && fresco.codigoVinculo === estado.codigoVinculo)
+              return json(res,200,{ etapaAba:fresco.etapaAba });
+            aba.parar();
+          }
         }
         return json(res, 409, { erro: "Não foi possível preparar a aba. Tente novamente ou use Outro jeito de ligar." });
       }
@@ -973,7 +984,7 @@ export async function servePermissions({
     try { writeFileSync(marcaFalhaVidro(statePath), "", { flag: "wx", mode: 0o600 }); }
     catch (erro) { if (erro.code !== "EEXIST") console.warn("TCF Raio: falha ao registrar a reserva do vidro:", erro.code); }
     vidro = false;
-    scriptWindows = SCRIPT;
+    scriptWindows = SCRIPT_WINDOWS;
     headersWindows = WINDOWS_HEADERS;
     session = randomBytes(24).toString("hex");
     retomadaDaAbertura = null;
@@ -1429,7 +1440,7 @@ input[role=switch]:checked{box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 0 16p
 @media(prefers-reduced-motion:reduce){button,nav button{transition:none}}
 `;
 
-const SCRIPT = `(async () => {
+const montarScript = windows => `(async () => {
   // Declarada no topo: o progresso do navegador e o vínculo consultam esta marca assim que a tela
   // carrega, antes de o resto do script rodar (visto na prova em Chromium real de 01/12/2026).
   let over = false;
@@ -1534,6 +1545,8 @@ const SCRIPT = `(async () => {
   // primeiros passos, abre neles. O navegador do vínculo é aberto pelo agente, nunca pela tela.
   const janela = $(".janela");
   const chegada = [];
+  let etapaAba, versaoAba = 0;
+  ${windows ? ROTEIRO_ABA : ""}
   let situacaoPronta = false;
   function mostrarQuandoPronta() {
     if (!janela.hidden || !situacaoPronta || locked || over) return;
@@ -1579,9 +1592,10 @@ const SCRIPT = `(async () => {
   async function olharEstado(primeira) {
     if (consultandoEstado || over) return;
     consultandoEstado = true;
+    const versao = versaoAba;
     const estado = await call("/api/estado").catch(() => null);
     consultandoEstado = false;
-    if (over) return;
+    if (over || versao !== versaoAba) return;
     if (typeof estado?.vinculado !== "boolean") {
       // A primeira leitura falhou (o programa ainda subindo): tenta de novo, sem liberar a tela errada.
       if (primeira) setTimeout(() => { if (!over) olharEstado(true); }, 5000);
@@ -1643,11 +1657,8 @@ const SCRIPT = `(async () => {
       const dica = $("[data-dica-vinculo]");
       dica.textContent = "Continue na aba onde baixou o TCF Raio. Fechou a aba? Use Outro jeito de ligar.";
       $("[data-vincular]").textContent = "Abrir no navegador padrão";
-      if ((estado.abaAtiva || estado.marcaAba) && !contaVinculo && !estado.vinculado) {
-        dica.hidden = true;
-        $("[data-vincular-status]").hidden = false;
-        $("[data-vincular-status]").textContent = estado.marcaAba ? "Marca da aba: " + estado.marcaAba + ". Se for igual, confirme no site." : "Volte à aba de instalação e clique em Ligar nesta aba. Se o navegador pedir, permita o acesso à rede local somente no site do TCF Raio.";
-      }
+      if (estado.etapaAba && !etapaAba) etapaAba = criarEtapa();
+      etapaAba?.atualizar(estado.etapaAba);
     }
     if (anterior !== contaVinculo?.id || (decisaoLocal && estado.mensagemVinculo !== decisaoLocal.mensagem)) {
       decisaoLocal = null;
@@ -1737,8 +1748,19 @@ const SCRIPT = `(async () => {
           tratarRespostaVinculo(renovado, ligar, "Aguarde o código e clique em Ligar este computador.");
           return;
         }
-        await call("/api/vinculo/aba", {});
-        tratarRespostaVinculo(ultimoEstado, ligar, "Volte à aba de instalação e clique em Ligar nesta aba.");
+        versaoAba++;
+        const codigo = ultimoEstado.codigoVinculo;
+        try {
+          const resposta = await call("/api/vinculo/aba", {});
+          if (over || ultimoEstado.codigoVinculo !== codigo || ultimoEstado.contaVinculo) return;
+          pararInicio();
+          avisoAte = 0;
+          if (!etapaAba) etapaAba = criarEtapa();
+          etapaAba.atualizar(resposta.etapaAba,true);
+        } catch (erro) {
+          if (etapaAba?.visivel()) etapaAba.erro(erro.message);
+          else throw erro;
+        } finally { versaoAba++; ligar.disabled = false; }
         return;
       }
       const estado = await call("/api/vinculo/ligar", {});
@@ -2464,6 +2486,7 @@ const SCRIPT = `(async () => {
   function expire(text) {
     if (over) return;
     manualSair();
+    etapaAba?.sair();
     over = true;
     locked = true;
     clearInterval(alive);
@@ -2633,12 +2656,15 @@ const PAINEL_MAC = montarPainel(dicasMac);
 // estáticos com o HTML evita uma primeira tela parcial se uma dessas provas atrasar.
 // Durante a abertura a marca cobre também os controles que o vidro acaba de montar.
 const BASE_PREVIA = STYLE_BASE + "[data-abertura]:not([hidden]){z-index:2147483647}";
-const ESTILO_PAINEL_VIDRO = BASE_PREVIA + "\n" + VIDRO_CSS;
+const ESTILO_PAINEL_VIDRO = BASE_PREVIA + "\n" + VIDRO_CSS + ESTILO_ABA;
+const SCRIPT = montarScript(false);
+const SCRIPT_WINDOWS = montarScript(true);
 // Disparo síncrono nos dois fluxos, depois da inserção e antes de remover o meta e enumerar as abas.
-const SCRIPT_COM_GANCHO = SCRIPT
+const comGancho = script => script
     .replace("  const filmeSegue = (res) => {", '$&\n    document.dispatchEvent(new CustomEvent("tcf-recibo-navegador", { detail: res }));')
     .replace("  given.remove();", '  document.dispatchEvent(new Event("tcf-painel-inserido"));\n  given.remove();');
 
+const SCRIPT_COM_GANCHO = comGancho(SCRIPT);
 function cspWindows(estilo, script, vidro) {
   let csp = HEADERS["Content-Security-Policy"]
     .replace("style-src 'self'", "style-src " + hashCsp(CSS_ABERTURA) + " " + hashCsp(estilo))
@@ -2646,8 +2672,8 @@ function cspWindows(estilo, script, vidro) {
   if (vidro) csp = csp.replace("style-src ", "style-src " + hashCsp(ESTILO_MAPA_SVG) + " ").replace("img-src 'self'", "img-src 'self' data:");
   return { "Content-Security-Policy": csp };
 }
-const WINDOWS_HEADERS = cspWindows(STYLE, SCRIPT, false);
-const FRAGMENTO_WINDOWS = "<style>" + STYLE + "</style>" + PAINEL;
+const WINDOWS_HEADERS = cspWindows(STYLE + ESTILO_ABA, SCRIPT_WINDOWS, false);
+const FRAGMENTO_WINDOWS = "<style>" + STYLE + ESTILO_ABA + "</style>" + PAINEL;
 
 const ASSETS = {
   "/retomar.js": { type: "text/javascript; charset=utf-8", body: RETOMAR },
