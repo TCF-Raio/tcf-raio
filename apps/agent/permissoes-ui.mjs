@@ -1,3 +1,4 @@
+import { GUIA_CHROME } from "./guia-chrome.mjs";
 import { ESTILO_ABA, ROTEIRO_ABA } from "./etapa-aba.mjs";
 import { vinculoNaAba } from "./vinculo-aba.mjs";
 import { consultaDoPainel } from "./consulta-chatgpt.mjs";
@@ -31,7 +32,7 @@ export const PLUGIN_OFICIAL = "https://chatgpt.com/plugins/plugin_asdk_app_6b16a
 import {
   CANCELAR_CONECTAR_NAVEGADOR,
   PEDIDO_CONECTAR_NAVEGADOR,
-  RESULTADO_CONECTAR_NAVEGADOR,
+  RESULTADO_TESTE_EXTENSAO, RESULTADO_CONECTAR_NAVEGADOR,
 } from "./pedidos-locais.mjs";
 import {
   PEDIDO_VINCULAR,
@@ -397,6 +398,8 @@ export async function servePermissions({
     gravacaoManual = escrita.catch(() => {});
     return escrita;
   }
+  let ultimoTesteChrome = null;
+  const resultadoNavegador = id => resultadoDoPedido(id === ultimoTesteChrome ? RESULTADO_TESTE_EXTENSAO : RESULTADO_CONECTAR_NAVEGADOR, id);
   let navegadorSolicitado = null, vinculoSolicitado = false, ultimaPartidaAgente = 0, atividade = 0, operacoes = 0, saiu = false;
   // Cada carregamento da tela tem um identificador; depois de «saindo», pedidos atrasados daquela
   // tela não renovam mais a trava (um recarregamento tem identificador novo e renova normalmente).
@@ -430,7 +433,7 @@ export async function servePermissions({
         navegadorId = null;
       }
     }
-    const navegador = navegadorId ? await resultadoDoPedido(RESULTADO_CONECTAR_NAVEGADOR, navegadorId) : null;
+    const navegador = navegadorId ? await resultadoNavegador(navegadorId) : null;
     const instalacao = await estadoDoNavegador();
     if (closing || (!teto && vez !== atividade)) return;
     // Sondagens não renovam o teto, mas uma operação criada durante estas leituras
@@ -642,7 +645,7 @@ export async function servePermissions({
           return json(res, 200, (await estadoDoNavegador()) ?? { fase: null });
         }
         if (url.pathname === "/api/conectar-navegador") {
-          return json(res, 200, await resultadoDoPedido(RESULTADO_CONECTAR_NAVEGADOR, url.searchParams.get("id") ?? ""));
+          return json(res, 200, await resultadoNavegador(url.searchParams.get("id") ?? ""));
         }
         return json(res, 200, await view());
       }
@@ -825,13 +828,17 @@ export async function servePermissions({
         return json(res, 200, { ok: true });
       }
       if (url.pathname === "/api/conectar-navegador") {
-        const modo = modoNavegador(Buffer.concat(chunks));
+        const modo = modoNavegador(Buffer.concat(chunks), windows);
         if (modo === false) return json(res, 400, { erro: "Dados inválidos." });
-        if (!(await situacao()).vinculado) return json(res, 409, { erro: "Vincule o computador primeiro." });
+        const estado = await situacao();
+        if (!estado.vinculado) return json(res, 409, { erro: "Vincule o computador primeiro." });
+        if (modo === "teste" && (!estado.acessoEscolhido || !estado.agente))
+          return json(res, 409, { erro: "Abra o TCF Raio e conclua a escolha de acesso." });
         const id = randomUUID();
         await gravarJsonAtomico(join(statePath, PEDIDO_CONECTAR_NAVEGADOR), {
           id, ...(modo ? { modo } : {}), data: new Date().toISOString(),
         });
+        if (modo === "teste") ultimoTesteChrome = id;
         navegadorSolicitado = id;
         renovar();
         return json(res, 200, { id });
@@ -1011,12 +1018,13 @@ const lerJson = (corpo) => {
   }
 };
 const objetoSimples = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-function modoNavegador(corpo) {
+function modoNavegador(corpo, windows) {
   if (!corpo.toString("utf8").trim()) return null;
   const dado = lerJson(corpo);
   if (!objetoSimples(dado)) return false;
   const chaves = Object.keys(dado);
   if (!chaves.length) return null;
+  if (windows && chaves.length === 1 && dado.modo === "teste") return "teste";
   return chaves.length === 1 && dado.modo === "loja" ? "loja" : false;
 }
 
@@ -1448,7 +1456,7 @@ input[role=switch]:checked{box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 0 16p
 @media(prefers-reduced-motion:reduce){button,nav button{transition:none}}
 `;
 
-const montarScript = windows => `(async () => {
+const SCRIPT = `(async () => {
   // Declarada no topo: o progresso do navegador e o vínculo consultam esta marca assim que a tela
   // carrega, antes de o resto do script rodar (visto na prova em Chromium real de 01/12/2026).
   let over = false;
@@ -1554,7 +1562,7 @@ const montarScript = windows => `(async () => {
   const janela = $(".janela");
   const chegada = [];
   let etapaAba, versaoAba = 0;
-  ${windows ? ROTEIRO_ABA : ""}
+  /* VINCULO_WINDOWS */
   let situacaoPronta = false;
   function mostrarQuandoPronta() {
     if (!janela.hidden || !situacaoPronta || locked || over) return;
@@ -1621,6 +1629,7 @@ const montarScript = windows => `(async () => {
     const anterior = ultimoEstado?.contaVinculo?.id;
     const trocou = estado.vinculado && ultimoEstado?.vinculado && ultimoEstado.geracaoVinculo !== estado.geracaoVinculo;
     if (trocou) {
+      if (ppModo === "teste") { if (ppConectando) ppCancelar.click(); ppStatus.hidden = true; }
       manualSair();
       resultadoOficial("O vínculo mudou. Confira a conta e faça um novo teste.");
       liberarAbertura = 0;
@@ -1652,8 +1661,12 @@ const montarScript = windows => `(async () => {
     $("[data-codigo-valor]").textContent = estado.codigoVinculo || "";
     contaVinculo = typeof estado.contaVinculo?.conferencia === "string" && /^[0-9]{4}$/.test(estado.contaVinculo.conferencia) && estado.contaVinculo.conferencia.length === 4 ? estado.contaVinculo : null;
     $("[data-conta-vinculo]").hidden = !contaVinculo;
-    $("[data-conta-pergunta]").textContent = contaVinculo ? "Permitir que a conta " + contaVinculo.email + " use este computador pelo ChatGPT?" : "";
-    $("[data-conta-conferencia]").textContent = contaVinculo ? "Número de conferência " + contaVinculo.conferencia + ". É o mesmo que aparece na página do TCF Raio no navegador?" : "";
+    const perguntaConta = contaVinculo ? "Permitir que a conta " + contaVinculo.email + " use este computador pelo ChatGPT?" : "";
+    const codigoConta = !contaVinculo ? "" : estado.ligarNaAba
+      ? "O site também mostra " + contaVinculo.conferencia + "? Se for diferente, cancele."
+      : "Número de conferência " + contaVinculo.conferencia + ". É o mesmo que aparece na página do TCF Raio no navegador?";
+    if ($("[data-conta-pergunta]").textContent !== perguntaConta) $("[data-conta-pergunta]").textContent = perguntaConta;
+    if ($("[data-conta-conferencia]").textContent !== codigoConta) $("[data-conta-conferencia]").textContent = codigoConta;
     if (!atualizarAvisoInicio(estado, codigoMudou)) {
       // O que o agente vivo diz («Abrimos o site… clique em Sim, ligar este computador») vale na hora: o aviso
       // do clique não o segura por 8 s (regressão da 0.4.18 pega pelo pair-handoff.test).
@@ -1690,7 +1703,6 @@ const montarScript = windows => `(async () => {
       mostrarEspera(Boolean(pronta));
       if (estado.etapaAba && !pronta && !etapaAba) etapaAba = criarEtapa();
       if (contaVinculo) {
-        $("[data-conta-conferencia]").textContent = "O site também mostra " + contaVinculo.conferencia + "? Se for diferente, cancele.";
         etapaAba?.sair(true);
       }
       else etapaAba?.atualizar(pronta ? null : estado.etapaAba);
@@ -1926,6 +1938,8 @@ const montarScript = windows => `(async () => {
   }
   async function acessoAbrir() {
     acessoAberto = true;
+    // Primeira escolha no Windows. A permissão do navegador é independente das pastas.
+    if (typeof atualizarChrome === "function" && ["ausente","sem-prova"].includes(known)) boxes.navegador.checked = false;
     acessoPainel.classList.add("escolhendo-acesso"); acessoCaixa.hidden = false;
     const vista = await call("/api/permissoes").catch(() => null);
     acessoChips.replaceChildren();
@@ -1936,6 +1950,7 @@ const montarScript = windows => `(async () => {
     acessoFeito = true;
     atualizarTesteExistente();
     acessoPainel.classList.remove("escolhendo-acesso"); acessoCaixa.hidden = true;
+    if (typeof atualizarChrome === "function") cartoes[0].querySelector("button.principal")?.scrollIntoView({block:"center"});
   }
   function acessoOlhar(estado) {
     if (over || acessoFeito || acessoAberto) return;
@@ -2107,10 +2122,13 @@ const montarScript = windows => `(async () => {
     try { await call("/api/navegador/tentar", {}); }
     catch (failure) { nota(ppStatus, "falhou", failure.message || "Não deu para baixar o navegador"); }
   });
-  let geracaoNavegador = 0;
+  let organizarTeste, geracaoNavegador = 0;
   const ppConectar = (modo) => {
     if (over || ppConectando || locked || !ultimoEstado?.vinculado) return;
     const geracao = ++geracaoNavegador;
+    const teste = modo === "teste";
+    const vinculoDoTeste = ultimoEstado.geracaoVinculo;
+    organizarTeste?.(teste);
     ppModo = modo;
     ppConectando = true;
     atualizarTesteExistente();
@@ -2119,13 +2137,13 @@ const montarScript = windows => `(async () => {
     ppPedido = null; ppCancelar.hidden = false; ppCancelar.disabled = false;
     ppStatus.dataset.navegador = "";
     const loja = modo === "loja";
-    nota(ppStatus, "em_andamento", loja ? "Procurando a extensão TCF Raio no seu Chrome…" : "Abrindo o navegador do TCF Raio…");
+    nota(ppStatus, "em_andamento", teste ? "Testando a extensão…" : loja ? "Procurando a extensão TCF Raio no seu Chrome…" : "Abrindo o navegador do TCF Raio…");
     // Reserva: a foto só volta na hora do código. Loja: o filme segue visível, nas cenas da instalação.
     $("[data-ajuda-loja]").open = false;
     filme.hidden = true; filmeFase(0);
     ppAbrir.textContent = "Conectar meu Chrome";
     pedir("/api/conectar-navegador", {
-      corpo: loja ? { modo: "loja" } : {},
+      corpo: loja || teste ? { modo } : {},
       invalido: () => geracao !== geracaoNavegador,
       aoPedir: (id) => {
         if (geracao !== geracaoNavegador) {
@@ -2139,9 +2157,9 @@ const montarScript = windows => `(async () => {
         }
       },
       // Loja: a pessoa ainda vai instalar a extensão (o programa espera até 10 minutos por ela).
-      prazoMs: loja ? 900000 : 240000,
+      prazoMs: teste ? 60000 : loja ? 900000 : 240000,
       parcial: (res) => {
-        filmeSegue(res);
+        if (!teste) filmeSegue(res);
         if (res.fase === "instalar" || res.codigo) {
           const indice = res.codigo ? 5 : 2;
           filme.querySelector(".guia-falas li:nth-child(" + indice + ") strong").textContent = res.mensagem;
@@ -2150,12 +2168,16 @@ const montarScript = windows => `(async () => {
       },
       fim: (res) => {
         if (over || !ppConectando || geracao !== geracaoNavegador) return;
+        if (teste && (ppCancelar.disabled || vinculoDoTeste !== ultimoEstado?.geracaoVinculo || !boxes.navegador.checked))
+          res = { estado: "parado", mensagem: "Teste interrompido. Confira o vínculo e a permissão antes de testar novamente." };
         if (res.estado === "conectado" && ppCancelar.disabled)
           res = { estado: "falhou", mensagem: "Conexão não confirmada. Tente novamente." };
         ppConectando = false; ppPedido = null; ppCancelar.hidden = true;
         nota(ppStatus, res.estado, res.mensagem || "");
-        filmeSegue(res);
-        $("[data-atualizar-extensao]").hidden = !res.atualizarExtensao;
+        if (!teste) {
+          filmeSegue(res);
+          $("[data-atualizar-extensao]").hidden = !res.atualizarExtensao;
+        } else if (!ppStatus.closest("[hidden]")) ppStatus.scrollIntoView({block:"nearest"});
         if (res.estado !== "conectado") { ppAbrir.disabled = false; ppAbrir.textContent = res.acao === "reabrir_loja" ? "Abrir a loja novamente" : "Conectar meu Chrome"; ppAplicarNavegador(ppNav); }
         atualizarTesteExistente();
       },
@@ -2180,15 +2202,19 @@ const montarScript = windows => `(async () => {
     emTodos("aviso", el => { el.hidden = !texto; el.textContent = texto; });
   }
   function proximaAcao(nome) {
+    if (nome === "abrir" && typeof podeMinimizar !== "undefined" && podeMinimizar && ultimoEstado?.primeirosPassos) nome = "voltar";
     const instrucao = {
+      voltar: "Vamos minimizar. Na aba de autorização já aberta, confira a conta, atualize a lista, escolha este computador e autorize. Se fechou a aba, copie o link para o mesmo perfil.",
       abrir: "Abra a ficha do raio amarelo e escolha Conectar.",
       verificar: "Após autorizar este computador no perfil certo, volte aqui para verificar.",
       testar: "Confirme a ficha do raio amarelo, o perfil e o espaço do ChatGPT antes de testar.",
       copiar: "Cole o link no perfil do ChatGPT que você quer usar."
     };
     emTodos("instrucao", el => { el.textContent = instrucao[nome]; });
-    for (const acao of ["abrir", "verificar", "testar", "copiar"])
+    for (const acao of ["voltar", "abrir", "verificar", "testar", "copiar"])
       emTodos(acao, el => el.classList.toggle("principal", nome === acao));
+    if (typeof atualizarChrome === "function" && ultimoEstado?.vinculado && !manualAtiva)
+      cartoes[0].querySelector("[data-oficial-" + nome + "]")?.scrollIntoView({block:"nearest"});
   }
   async function abrirOficial() {
     if (locked || over || abrindo || Date.now() < liberarAbertura) return;
@@ -2318,6 +2344,7 @@ const montarScript = windows => `(async () => {
       descartarConsulta();
       aviso("");
       proximaAcao("verificar");
+      if (typeof podeMinimizar !== "undefined" && podeMinimizar && !locked && !over) window.tcfRaioJanela.minimizar();
       campo("instrucao").textContent = "Volte à aba de autorização já aberta e atualize a lista. Escolha este computador e volte aqui para verificar.";
     });
     campo("verificar").addEventListener("click", verificarAutorizacao);
@@ -2369,7 +2396,8 @@ const montarScript = windows => `(async () => {
       : "Não foi possível verificar agora. Confira a internet e o programa. Não desconecte nada por este aviso.");
   }
   function atualizarTesteExistente(limpar = false) {
-    emTodos("computador", el => { el.textContent = ultimoEstado?.computador || "Este computador"; });
+    const computador = ultimoEstado?.computador || "Este computador";
+    emTodos("computador", el => { if (el.textContent !== computador) el.textContent = computador; });
     if (limpar || !ultimoEstado?.vinculado) {
       descartarConsulta();
       aviso("");
@@ -2379,12 +2407,14 @@ const montarScript = windows => `(async () => {
     const bloqueado = locked || over || !ultimoEstado?.vinculado || !(acessoFeito || ultimoEstado.acessoEscolhido);
     ppAbrir.disabled = bloqueado || ppConectando;
     ppProprio.disabled = ppAbrir.disabled || Boolean(ppNav?.fase && ppNav.fase !== "pronto");
+    if (typeof atualizarChrome === "function") atualizarChrome(bloqueado);
     if (!ppTentar.hidden) ppTentar.disabled = ppConectando;
     emTodos("cancelar", el => { el.hidden = !manualAtiva; });
     emTodos("abrir", el => { el.disabled = bloqueado || abrindo || Date.now() < liberarAbertura; });
     emTodos("testar", el => { el.disabled = bloqueado || Boolean(manualAtiva); });
   }
 
+  /* GUIA_WINDOWS */
   const choosing = () => select.value === "pastas" && !folders.length;
   const filesNow = () => (choosing() ? sentFiles : { arquivos: select.value, pastas: select.value === "pastas" ? [...folders] : [] });
   function say(target, text) {
@@ -2452,7 +2482,9 @@ const montarScript = windows => `(async () => {
     }
     boxes.leitura.checked = view.salvo.somenteLeitura;
     wantsTerminal = view.salvo.terminal;
-    boxes.navegador.checked = view.salvo.navegador;
+    boxes.navegador.checked = typeof atualizarChrome === "function" && acessoAberto && !acessoFeito &&
+      ["ausente","sem-prova"].includes(view.marca) ? false : view.salvo.navegador;
+    if (typeof atualizarChrome === "function") atualizarTesteExistente();
     $("[data-ilegivel]").hidden = !view.ilegivel;
     suggestions.replaceChildren(...view.sugestoes.map((item) => {
       const button = document.createElement("button");
@@ -2500,6 +2532,7 @@ const montarScript = windows => `(async () => {
     }
     const mine = ++latest;
     saving++;
+    if (typeof atualizarChrome === "function") atualizarTesteExistente();
     // A escolha de arquivos deste pedido passa a ser a que vale para os pedidos seguintes.
     sentFiles = { arquivos: body.arquivos, pastas: [...body.pastas] };
     queue = queue.then(async () => {
@@ -2539,6 +2572,7 @@ const montarScript = windows => `(async () => {
         say(error, message);
       } finally {
         saving--;
+        if (typeof atualizarChrome === "function") atualizarTesteExistente();
       }
     });
     return queue;
@@ -2724,8 +2758,10 @@ const PAINEL_MAC = montarPainel(dicasMac);
 // Durante a abertura a marca cobre também os controles que o vidro acaba de montar.
 const BASE_PREVIA = STYLE_BASE + "[data-abertura]:not([hidden]){z-index:2147483647}";
 const ESTILO_PAINEL_VIDRO = BASE_PREVIA + "\n" + VIDRO_CSS + ESTILO_ABA;
-const SCRIPT = montarScript(false);
-const SCRIPT_WINDOWS = montarScript(true);
+// Os dois módulos locais participam do hash CSP apenas na janela Windows.
+const SCRIPT_WINDOWS = SCRIPT
+  .replace("/* VINCULO_WINDOWS */", () => ROTEIRO_ABA)
+  .replace("/* GUIA_WINDOWS */", () => GUIA_CHROME);
 // Disparo síncrono nos dois fluxos, depois da inserção e antes de remover o meta e enumerar as abas.
 const comGancho = script => script
     .replace("  const filmeSegue = (res) => {", '$&\n    document.dispatchEvent(new CustomEvent("tcf-recibo-navegador", { detail: res }));')

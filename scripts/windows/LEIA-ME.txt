@@ -9,7 +9,7 @@ O Bypass vale somente para esse processo de instalação. Não muda a política 
 Windows. Rode sem "Executar como administrador": instalador e agente recusam
 um token elevado. Não altera Defender ou UAC. O programa inicia automaticamente.
 
-1. Volte à aba de instalação e clique em Vincular este computador.
+1. Se o TCF Raio estiver em primeiro plano, clique em Vincular este computador. Na aba de instalação, clique em Continuar neste navegador.
 Se necessário, permita acesso à rede local só em https://tcfraio.com.br.
 2. Compare a marca com a do programa. Se faltar ou for diferente, pare.
 Se forem iguais, clique em A marca confere no site.

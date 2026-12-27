@@ -257,13 +257,13 @@ export async function conectarNavegador({
       const antesLojaMs = instalada === false && Number.isFinite(lojaAntesMs) ? 0 : lojaAntesMs;
       const orientar = () => {
         if (retomando) {
-          if (instalada === true) return { motivo: "comunicacao_local", mensagem: "Abra o Chrome. No raio, clique em Localizar meu programa." };
+          if (instalada === true) return { motivo: "comunicacao_local", mensagem: "Abra o Chrome. No raio, se aparecer Localizar meu programa, clique ali." };
           if (instalada === false) return { motivo: "extensao_ausente", mensagem: "Não encontrei a extensão. Confira o Chrome no passo 1." };
           return { motivo: "deteccao_inconclusiva", mensagem: "Não pude verificar a extensão. Reconecte o Chrome no passo 1." };
         }
         return instalada === true
-          ? { motivo: "comunicacao_local", mensagem: "Abra o raio do TCF no Chrome, clique em Localizar meu programa, autorize a comunicação local e confira os seis dígitos no primeiro vínculo." }
-          : { motivo: "deteccao_inconclusiva", mensagem: "Não consegui verificar a extensão neste perfil. Confira se o TCF Raio Navegador está ativo no Chrome. Abra o raio e clique em Localizar meu programa." };
+          ? { motivo: "comunicacao_local", mensagem: "Abra o raio do TCF no Chrome. Se aparecer Localizar meu programa, clique ali e revise a permissão local. Confira os seis dígitos no primeiro vínculo." }
+          : { motivo: "deteccao_inconclusiva", mensagem: "Não consegui verificar a extensão neste perfil. Confira se o TCF Raio Navegador está ativo no Chrome. Abra o raio. Se aparecer Localizar meu programa, clique ali." };
       };
       let ultimoAviso;
       let abriuLoja = false;
@@ -281,6 +281,10 @@ export async function conectarNavegador({
           let destino;
           try { destino = await abrirLoja(); } catch { destino = false; }
           if (destino === false) return { estado: ESTADOS.FALHOU, modo: MODO_LOJA, motivo: "loja_indisponivel", acao: "reabrir_loja", mensagem: "A loja não abriu. Clique em Abrir a loja novamente." };
+          if (windows && destino?.chrome === false) {
+            return {estado: SEM_NAVEGADOR, modo: MODO_LOJA, motivo: "chrome_ausente", acao: "manual",
+              mensagem: "Não consegui abrir o Chrome. Na aba de vínculo, clique em Instalar extensão neste Chrome ou copie o link da loja."};
+          }
           if (plataforma === "mac" && destino?.chrome === false) {
             return { estado: SEM_NAVEGADOR, modo: MODO_LOJA, motivo: "chrome_ausente", acao: "manual",
               mensagem: "Não encontrei o Google Chrome. Para usar o Safari, clique em Configurar sem Chrome nesta janela. Para usar a extensão, instale e abra o Chrome e tente de novo." };

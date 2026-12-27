@@ -122,8 +122,8 @@ app.whenReady().then(() => {
   janela.on("responsive", () => { clearTimeout(travamento); travamento = undefined; });
   janela.on("close", () => { fechamentoPedido = true; });
   janela.once("ready-to-show", () => {
-    // Manter o HWND observado pelo instalador, sem tomar o foco da aba.
-    if (instalacao && !antesDoVinculo) { janela.showInactive(); janela.minimize(); return; }
+    // Primeiro uso no Windows. Apresentar o próximo passo uma vez, sem prender a janela acima do Chrome.
+    if (instalacao && !antesDoVinculo && !painelAtivo && !emCapsula) { janela.show(); janela.focus(); janela.moveTop(); return; }
     if (painelAtivo || emCapsula) janela.showInactive(); else {
       janela.show();
       // Mac: aberta pelo agente (sem clique da pessoa) a janela nasceria atrás das outras. Só o painel parado,

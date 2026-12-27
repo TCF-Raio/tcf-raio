@@ -1,7 +1,10 @@
 // Conteúdo local exclusivo do cliente Windows. O encontro continua dependendo do clique no site.
 export const ESTILO_ABA = `
+html body button[data-loja-chrome]{display:block;max-width:100%;text-align:center;white-space:normal;padding:.7rem 1rem;margin:.6rem auto;font-weight:650;line-height:1.36}
+html body button[data-loja-chrome]:not(:disabled):not([data-visitada]){color:#171400;background:#ffcf00;border:1px solid #ffd93e;box-shadow:0 4px 18px #ffbf002b}
+html body button[data-loja-chrome]:focus-visible{outline:3px solid white;outline-offset:3px}
 [data-espera-aba][hidden]{display:none!important}
-[data-espera-aba] button.principal.grande{background:#ffcf00;color:#171400;min-height:48px;font-weight:700;transition:none}
+[data-espera-aba] button.principal.grande{background:#ffcf00;color:#171400;min-height:50px;min-width:min(100%,300px);font-size:18px;font-weight:700;transition:none}
 [data-espera-aba] button:focus-visible{outline:3px solid white;outline-offset:3px}
 [data-espera-aba] small{display:block;margin-top:.8rem}
 @media(max-height:540px){
@@ -37,7 +40,12 @@ html.aba-em-curso .janela,html.aba-em-curso :is(.previa-pe,.previa-controles,.pr
 #decisao-aba{position:fixed;inset:0;z-index:2147483646;overflow:auto;background:#151619;color:white;border-top:3px solid #ffca13;padding:8px 18px;font:14px/1.3 "Segoe UI",sans-serif;overflow-wrap:anywhere;-webkit-app-region:no-drag}
 #decisao-aba p{margin:3px 0;font:inherit;color:inherit;max-width:none}
 #decisao-aba [data-conta-conferencia]{color:#ffda63;font-size:16px}
-#decisao-aba button{min-height:35px;padding:5px 18px;margin:2px 6px 0 0;font-size:15px}
+#decisao-aba [data-permitir-vinculo], [data-oficial] button.principal, [data-teste-chrome].principal, button[data-acesso-continuar].principal:enabled{background:#ffcf00;color:#171400;min-height:44px;font-weight:700;transition:none}
+[data-teste-chrome]{min-height:46px}
+[data-url-loja]{overflow-wrap:anywhere}
+[data-chave-chrome]:has(input:not(:checked)){outline:2px solid #ffcf00;outline-offset:-2px;border-radius:12px;padding-inline:12px}
+[data-chave-chrome]:has(input:not(:checked)) strong{color:#ffcf00}
+#decisao-aba button{min-height:42px;padding:5px 18px;margin:2px 6px 0 0;font-size:15px}
 `;
 
 export const ROTEIRO_ABA = String.raw`
@@ -46,10 +54,11 @@ export const ROTEIRO_ABA = String.raw`
   esperaAba.hidden = true;
   esperaAba.dataset.esperaAba = "";
   const podeMinimizar = typeof window.tcfRaioJanela?.minimizar === "function";
-  esperaAba.innerHTML = '<p>Na aba <strong>Instalar o TCF Raio</strong>, clique em <strong>Vincular este computador</strong>.</p>' +
-    (podeMinimizar ? '<button type="button" class="principal grande">Continuar no navegador</button>' :
+  esperaAba.innerHTML = '<p>' +
+    (podeMinimizar ? "Esta janela vai minimizar. " : "") + 'Na aba <strong>Instalar o TCF Raio</strong>, clique em <strong>Continuar neste navegador</strong>.</p>' +
+    (podeMinimizar ? '<button type="button" class="principal grande">Vincular este computador</button>' :
       '<p>Use Alt + Tab para voltar ao navegador.</p>') +
-    '<small>Fechou a aba? Veja Outro jeito de ligar.</small>';
+    '<small>No Chrome, confira o pedido de acesso local de tcfraio.com.br.<br>Fechou a aba? Veja Outro jeito de ligar.</small>';
   $("[data-ligar-computador]").parentElement.before(esperaAba);
   esperaAba.querySelector("button")?.addEventListener("click", () => {
     if (!over && !esperaAba.hidden && ultimoEstado?.etapaAba?.fase === "espera")
@@ -75,7 +84,7 @@ export const ROTEIRO_ABA = String.raw`
     tela.setAttribute("aria-labelledby","titulo-aba");
     tela.innerHTML = '<div><header>⚡ TCF Raio<button type="button" aria-label="Fechar" data-sair>×</button></header>' +
       '<h1 id="titulo-aba" tabindex="-1" aria-live="polite"></h1>' +
-      '<p data-instrucao>Na aba <b>Instalar o TCF Raio</b> clique em <strong>Vincular este computador</strong>.</p>' +
+      '<p data-instrucao>Na aba <b>Instalar o TCF Raio</b> clique em <strong>Continuar neste navegador</strong>.</p>' +
       '<strong data-marca></strong><p data-conferir>Se forem iguais, clique em <strong>A marca confere</strong> no site.</p>' +
       '<div role="timer"></div><p data-vencida>Reative aqui e tente de novo na aba de instalação.</p>' +
       '<button type="button" data-reativar>Reativar</button>' +

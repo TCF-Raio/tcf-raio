@@ -687,12 +687,12 @@ function chromeInstalado(env, existe = existsSync) {
   });
 }
 
-export function abrirNoChrome(url, { spawnImpl = spawn, env = process.env, existe = existsSync } = {}) {
+export function abrirNoChrome(url, { spawnImpl = spawn, env = process.env, existe = existsSync, exigirChrome = false } = {}) {
   const endereco = new URL(url);
   if (endereco.protocol !== "https:") throw new Error("Só endereços https são abertos.");
   const programa = chromeInstalado(env, existe);
   if (!programa || /[\0\r\n]/.test(programa)) {
-    abrirEndereco(endereco.href, { spawnImpl, env });
+    if (!exigirChrome) abrirEndereco(endereco.href, { spawnImpl, env });
     return { chrome: false };
   }
   // Abre o Chrome por um PowerShell de vida curta que escreve só o PID e sai após Start-Process:
@@ -704,7 +704,7 @@ export function abrirNoChrome(url, { spawnImpl = spawn, env = process.env, exist
     if (caiu || finalizou) return;
     caiu = true;
     finalizou = true;
-    abrirEndereco(endereco.href, { spawnImpl, env });
+    if (!exigirChrome) abrirEndereco(endereco.href, { spawnImpl, env });
   };
   const script =
     "$ErrorActionPreference='Stop';" +
@@ -1207,7 +1207,7 @@ function abrirJanelaVidro(url, electron, opcoes) {
   if (filho.pid) {
     try { registrarPid?.(filho.pid); }
     catch (erro) { registro.vidro = false; filho.kill(); throw erro; }
-    // O auxiliar chama SW_RESTORE mesmo depois de ready-to-show minimizar o painel.
+    // No primeiro uso, ready-to-show já chama o foco uma vez, sem repetir pelo auxiliar.
     if (env.TCF_INICIO_INSTALADOR !== "1") {
       try { trazerParaFrente(filho.pid, { spawnImpl, env }); } catch {}
     }

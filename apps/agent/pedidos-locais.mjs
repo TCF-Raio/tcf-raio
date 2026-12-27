@@ -9,6 +9,8 @@ import { FULL, nothingReleased, refusal } from "./permissoes.mjs";
 import { sistema } from "./sistema/index.mjs";
 import { ToolError } from "./tools.mjs";
 import { detectorDaLoja, ESTADOS, MODO_LOJA, CANCELAR_CONECTAR_NAVEGADOR, conectarNavegador } from "./conectar-navegador.mjs";
+import { testarExtensao } from "./teste-extensao.mjs";
+export const RESULTADO_TESTE_EXTENSAO = "teste-extensao.resultado.json";
 export { CANCELAR_CONECTAR_NAVEGADOR };
 
 export const PEDIDO_CONECTAR_NAVEGADOR = "conectar-navegador";
@@ -39,7 +41,7 @@ export function vigiarConectarNavegador({
   clearIntervalImpl = clearInterval,
   sistema: camada = sistema,
   // Modo loja: a página da extensão abre no Chrome da pessoa (endereço fixo do programa, nunca da tela).
-  abrirLoja = () => camada.nome === "mac" ? camada.abrirNoChrome(extensionUrl(), { exigirChrome: true })
+  abrirLoja = () => camada.nome === "mac" || camada.nome === "windows" && typeof camada.abrirNoChrome === "function" ? camada.abrirNoChrome(extensionUrl(), { exigirChrome: true })
     : (camada.abrirNoChrome ?? camada.abrirEndereco)(extensionUrl()),
   extensaoInstalada = detectorDaLoja(camada),
   lojaMs,
@@ -51,7 +53,7 @@ export function vigiarConectarNavegador({
     running = false,
     closed = false;
   const pending = new Set();
-  const gravar = (dados) => gravarJsonAtomico(resultadoFile, { ...dados, data: new Date().toISOString() }, camada);
+  const gravar = (modo, dados) => gravarJsonAtomico(modo === "teste" ? join(statePath, RESULTADO_TESTE_EXTENSAO) : resultadoFile, { ...dados, data: new Date().toISOString() }, camada);
   const cancelarFile = join(statePath, CANCELAR_CONECTAR_NAVEGADOR);
   // A janela pede para desistir DESTE pedido (mesmo id): a espera para na consulta seguinte.
   const cancelado = async (id) => {
@@ -75,11 +77,15 @@ export function vigiarConectarNavegador({
       id = extrairIdPedido(raw);
       if (!id) return null;
       // Só o valor conhecido passa; qualquer outra coisa é o caminho de sempre.
-      try { if (JSON.parse(raw)?.modo === MODO_LOJA) modo = MODO_LOJA; } catch {}
+      try {
+        const valor = JSON.parse(raw)?.modo;
+        if (valor === "teste" && camada.nome !== "windows") return null;
+        if (valor === MODO_LOJA || valor === "teste") modo = valor;
+      } catch {}
       if (running) {
         // Outro pedido no meio da espera (outra janela): responde a ele, sem deixá-lo no vazio.
         const ocupado = { id, estado: ESTADOS.FALHOU, mensagem: "O TCF Raio já está conectando o navegador. Aguarde terminar e tente de novo." };
-        await gravar(ocupado);
+        await gravar(modo, ocupado);
         return ocupado;
       }
       running = true;
@@ -94,6 +100,7 @@ export function vigiarConectarNavegador({
         let final;
         if (!(await seguir())) final = { estado: ESTADOS.PARADO };
         else if (rules.ilegivel || !rules.navegador) final = { estado: ESTADOS.FALHOU, mensagem: rules.ilegivel ? "Não consegui ler as permissões deste computador." : "Abra Navegador nas configurações do TCF e confira a permissão." };
+        else if (modo === "teste") final = await testarExtensao({ bridge, permissions, seguir });
         else
           final = await conectarNavegador({
             plataforma: camada.nome,
@@ -132,7 +139,7 @@ export function vigiarConectarNavegador({
                 return null;
               }
             },
-            aviso: (parcial) => gravar({ id, ...parcial }).catch(() => {}),
+            aviso: (parcial) => gravar(modo, { id, ...parcial }).catch(() => {}),
             agora: () => (closed ? Infinity : Date.now()),
             seguir,
             ...(modo ? { modo, abrirLoja: async () => (await seguir() ? abrirLoja() : undefined), extensaoInstalada } : {}),
@@ -143,9 +150,9 @@ export function vigiarConectarNavegador({
           });
         if (final?.estado === ESTADOS.PARADO) final = { ...final, mensagem: "Conexão cancelada. Para recomeçar, escolha o navegador nesta janela." };
         const resultado = { id, ...final };
-        await gravar(resultado);
+        await gravar(modo, resultado);
         try {
-          if (await pedidoAtual(raw)) await depois(resultado);
+          if (modo !== "teste" && await pedidoAtual(raw)) await depois(resultado);
         } catch {}
         return resultado;
       } finally {

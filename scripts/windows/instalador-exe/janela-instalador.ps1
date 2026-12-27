@@ -455,7 +455,7 @@ try {
         Set-TcfLayout 'texto' 400
         $U.Titulo.Text = 'Instalar o TCF Raio'
         $U.Frase.Text = 'Instala o programa e, na primeira vez, baixa a janela e o navegador que ele usa (cerca de 500 MB). Leva alguns minutos.'
-        $U.Frase2.Text = 'Após instalar, volte à aba Instalar o TCF Raio e clique em Vincular este computador.'
+        $U.Frase2.Text = 'Após instalar, clique em Vincular este computador no TCF Raio.'
         $U.Frase2.Visibility = 'Visible'
         Set-TcfBotoes 'Instalar' 'Cancelar' $false $true
         if ($Versao) { $U.Rodape.Text = 'Versão ' + $Versao }
@@ -485,7 +485,7 @@ try {
         if ($E.aviso) {
             # Há um aviso para ler: a janela fica até a pessoa fechar.
             Set-TcfLayout 'erro' 488
-            $U.OQue.Text = $(if ($E.atualizado) { 'O TCF Raio foi atualizado e a janela dele abriu.' } else { 'O TCF Raio inicia minimizado. No site, clique em Vincular este computador.' })
+            $U.OQue.Text = $(if ($E.atualizado) { 'O TCF Raio foi atualizado e a janela dele abriu.' } else { 'Clique em Vincular este computador no TCF Raio e continue na aba de instalação.' })
             $U.RotuloPassos.Text = 'Um aviso'
             $U.Passos.Children.Clear()
             [void]$U.Passos.Children.Add((New-TcfParagrafo $E.aviso))
@@ -507,7 +507,7 @@ try {
             return
         }
         Set-TcfLayout 'texto' 300
-        $U.Frase.Text = $(if ($E.atualizado) { "O TCF Raio foi atualizado.`nA janela dele abriu." } else { 'O TCF Raio inicia minimizado. No site, clique em Vincular este computador.' })
+        $U.Frase.Text = $(if ($E.atualizado) { "O TCF Raio foi atualizado.`nA janela dele abriu." } else { 'Clique em Vincular este computador no TCF Raio e continue na aba de instalação.' })
         Set-TcfBotoes '' '' $false $false
         Start-TcfAnimacao $U.Raio ([Windows.UIElement]::OpacityProperty) 0.92 700
         # Fecha sozinha para liberar a aba de instalação. Se o Windows deixou esta na frente,
