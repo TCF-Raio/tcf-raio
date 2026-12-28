@@ -22,18 +22,25 @@
 O **TCF Raio** liga a conversa comum do ChatGPT ao seu computador. Você pede no ChatGPT e ele organiza
 arquivos, programa, roda comandos e usa o navegador na sua máquina, com a sua permissão.
 
-## Cliente Windows 0.4.42
+## Windows
+
+[Baixar para Windows](https://tcfraio.com.br/instalar.html#windows) · [SHA-256 do instalador atual](https://tcfraio.com.br/download/TCF-Raio-Instalar.exe.sha256)
+
+Antes de abrir o arquivo, compare o SHA-256 do EXE com o publicado para a versão baixada.
+Se os valores forem diferentes, não execute o arquivo.
+
+### Cliente Windows 0.4.42 neste repositório
+
+O site pode oferecer uma versão mais recente. As instruções a seguir descrevem a 0.4.42.
 
 Confira o [código do programa](apps/agent/agent.mjs), a [janela do aplicativo](apps/agent/janela-vidro/), o [instalador](scripts/windows/instalador-exe/) e o [componente do navegador](navegador/). O código do cliente é público sob a [Elastic License 2.0](LICENSE). Os componentes de terceiros mantêm suas licenças.
 
 Depois de instalar no Windows, use a aba **Instalar o TCF Raio** no navegador em que você entrou. Se o aplicativo estiver na frente, clique em **Vincular este computador** no aplicativo. Se a aba do Chrome não avançar sozinha, clique em **Continuar neste navegador** na aba de instalação. Compare a marca nas duas janelas antes de enviar o pedido. Só permita o vínculo se a conta, o computador e os quatro dígitos coincidirem. Se começou no ChatGPT, volte à aba original de autorização para conferir o acesso aos arquivos.
 
-[Baixar para Windows](https://tcfraio.com.br/instalar.html#windows) · [SHA-256 do instalador 0.4.42](https://tcfraio.com.br/download/TCF-Raio-Instalar-0.4.42.exe.sha256)
-
 <details>
-<summary>Como conferir esta versão do Windows</summary>
+<summary>Como conferir o instalador 0.4.42</summary>
 
-O instalador não tem assinatura digital. Compare o SHA-256 do arquivo baixado com o valor abaixo. Se houver diferença, não execute o arquivo.
+O instalador 0.4.42 não tem assinatura digital. O [SHA-256 do instalador 0.4.42](https://tcfraio.com.br/download/TCF-Raio-Instalar-0.4.42.exe.sha256) vale somente para esse EXE.
 
 `5031527428b621b2c59da9ccd972a205898fe3b1e2f18751c121fbb09b0019de`
 
@@ -45,7 +52,7 @@ O [build do navegador](scripts/build-navegador.sh) usa a origem fixada e o patch
 
 ## ⚡ Instalar
 
-Funciona em **Linux 64 bits** (Ubuntu, Debian e derivados) e em **Windows 10/11 64 bits**.
+Os scripts deste repositório atendem **Linux amd64** (Ubuntu, Debian e derivados) e **Windows 10/11 x64**.
 Instala só no seu usuário, sem senha de administrador.
 
 **🐧 Linux** — abra o Terminal (`Ctrl` + `Alt` + `T`) e cole:
@@ -81,9 +88,21 @@ Os mesmos comandos também existem no site (`https://tcfraio.com.br/instalar.sh`
 
 <br>
 
-<img src="docs/img/comecar.svg" alt="Como eu começo: instale, ligue o computador com seu e-mail e ligue no ChatGPT pelos Primeiros passos." width="100%">
+<img src="docs/img/comecar.svg" alt="Instale o cliente, confira os quatro dígitos do vínculo e autorize o plugin oficial." width="100%">
 
 </div>
+
+## 🔌 Conectar ao ChatGPT
+
+1. Depois de vincular o computador, escolha as pastas e as permissões no TCF Raio.
+2. Se começou pelo ChatGPT, volte à aba de autorização e atualize a lista de computadores.
+   Se começou pelo site, abra o [plugin oficial TCF Raio](https://chatgpt.com/plugins/plugin_asdk_app_6b16a9c5863c8191b183d14d44c2154a) no perfil e no espaço de trabalho corretos.
+3. Confira o raio amarelo, a conta e o computador. Revise o acesso solicitado antes de autorizar.
+   Para apenas consultar arquivos, escolha **Somente leitura**.
+4. Na ficha do plugin, clique em **Testar no chat**. No aplicativo, use **Preparar teste de leitura**
+   e envie o pedido indicado no chat com o plugin oficial. Aguarde a confirmação no computador.
+
+Conceda acesso apenas às pastas necessárias. O acesso aos arquivos funciona sem a extensão. Para usar o navegador, confira se a ferramenta está disponível na conexão escolhida e se o aplicativo e a extensão estão conectados.
 
 ## 💬 O que você pode pedir
 
@@ -105,8 +124,9 @@ quando ele volta, o TCF Raio reconecta sozinho.
 </div>
 
 - O programa roda só com as permissões do seu usuário e recusa janela de administrador.
-- Você escolhe o que o ChatGPT pode fazer: pastas, terminal e navegador, na janela de Configurações.
-- O navegador só age nas abas do grupo «⚡ TCF Raio», pede um código de 6 números na primeira vez e a sua permissão em cada site novo.
+- **Arquivos.** No cliente desta revisão, restringir as pastas ou escolher **Somente leitura** desativa o terminal. O navegador tem uma permissão própria. O Chrome ainda pode salvar downloads.
+- **Navegador.** Confira as abas do grupo «⚡ TCF Raio» e as permissões salvas. No Windows, se a extensão pedir os seis dígitos, confira se coincidem com os do aplicativo.
+- **Acesso temporário na referência 0.4.42.** Após a confirmação manual da extensão, o TCF Raio pode ler e clicar em `https://chatgpt.com` nas novas abas que ele abrir por até 20 minutos, sem outra pergunta. Isso pode incluir conversas e o que você digitar. **Encerrar agora** termina essa janela. Confira também o acesso a **Todos os sites** no [guia do navegador](navegador/LEIA-ME.md).
 - Quando ele edita ou substitui um arquivo de até 5 MB, a versão anterior fica guardada no seu computador. Arquivo apagado por comando não volta: tenha cópia de segurança ou use Somente leitura.
 - Achou uma falha? Veja [SECURITY.md](SECURITY.md).
 
@@ -151,15 +171,15 @@ de recuperação dos seus arquivos). A extensão do Chrome sai em `chrome://exte
 ## ❓ Dúvidas comuns
 
 <details>
-<summary><b>Funciona com o ChatGPT grátis?</b></summary>
+<summary><b>Como saber se posso usar o plugin nesta conta?</b></summary>
 <br>
-Sim, com o grátis ou o pago. O TCF Raio trabalha na conversa comum do ChatGPT, não no Codex, então o limite do Codex fica intacto.
+Abra o plugin na conta e no espaço de trabalho que pretende usar. Confira se a conexão está disponível e quais ferramentas aparecem. Os limites do ChatGPT dependem da sua conta.
 </details>
 
 <details>
 <summary><b>Quanto custa?</b></summary>
 <br>
-Para começar é grátis e sem cartão: 20.000 ações no primeiro mês. Os planos e os detalhes estão em <a href="https://tcfraio.com.br">tcfraio.com.br</a>.
+Consulte os planos e as condições vigentes em <a href="https://tcfraio.com.br">tcfraio.com.br</a>. Confira a franquia disponível no painel da sua conta.
 </details>
 
 <details>
@@ -171,7 +191,7 @@ Há uma [versão de teste para Mac](https://tcfraio.com.br/instalar.html#mac) co
 <details>
 <summary><b>Como paro tudo agora?</b></summary>
 <br>
-No painel do site, clique em <b>Revogar aparelho</b>: o acesso daquele computador acaba na hora. No navegador, o botão <b>Parar</b> da extensão interrompe o que estiver em andamento.
+Para bloquear novos pedidos no navegador, use <b>Parar</b> na extensão. Para revogar o acesso ao computador, selecione o aparelho no painel do site e clique em <b>Revogar aparelho</b>. Ações já enviadas podem ter efeito.
 </details>
 
 <details>

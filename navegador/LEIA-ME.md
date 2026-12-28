@@ -61,13 +61,20 @@ identificador de extensão e portas próprios, para as duas coisas conviverem na
   `tcf-programa.json`. A loja consulta `br.com.tcfraio.navegador` após a permissão opcional
   `nativeMessaging`. O auxiliar lê o estado local e só responde com a porta ou a chave
   pública. Uma pista ausente ou desatualizada não impede a busca limitada.
-- **Primeiro vínculo.** A extensão exige assinatura específica do Windows, chave esperada,
-  código de seis dígitos e clique em **Sim, é o meu computador**. Em cada reconexão o
-  agente verifica novamente o usuário e a sessão. Veja [compatibilidade e ensaio](../docs/NAVEGADOR.md).
-- **«Todos os sites» (opcional):** confirmação em dois passos na página da extensão; vale só para
-  sites da internet; as negativas continuam valendo; endereços deste computador e da rede interna
-  continuam perguntando, e um site que conecta num deles é solto na hora em que isso aparece. Os
-  limites estão em `docs/NAVEGADOR.md`.
+- **Primeiro vínculo no Windows.** A extensão verifica a assinatura específica do Windows e a chave esperada.
+  Confira os seis dígitos exibidos no aplicativo e na extensão antes de clicar em **Sim, é o meu computador**.
+  Essa conferência da extensão é separada da comparação dos quatro dígitos para vincular o computador à conta.
+  A cada reconexão, o agente verifica o usuário e a sessão novamente.
+- **Acesso temporário na referência Windows 0.4.42.** Depois de confirmar manualmente
+  o pareamento, o programa pode ler e clicar em `https://chatgpt.com` por até 20 minutos
+  nas abas novas que ele mesmo abrir. Isso pode incluir conversas e o texto digitado.
+  A permissão temporária respeita bloqueios e não se estende às abas que já estavam abertas.
+  **Encerrar agora** termina essa autorização temporária. **Parar** suspende novos pedidos.
+  As permissões permanentes, inclusive **Todos os sites**, devem ser revistas separadamente.
+- **«Todos os sites» (opcional).** A extensão pede confirmação em dois passos.
+  Essa escolha só vale para sites da internet e preserva as recusas anteriores.
+  Endereços deste computador e da rede interna continuam exigindo permissão.
+  Se um site se conectar a um desses endereços, a extensão solta a aba ao detectar a conexão.
 - **A mensagem seguinte continua na mesma aba (componente 2.5.1, 09/12/2026, desenho menor):** o
   programa manda ao componente uma chave por vínculo (`TCF_NAVEGADOR_CONTINUIDADE`, serviço + aparelho;
   vínculo novo = chave nova). Para cada chave o
@@ -109,16 +116,23 @@ pelo mesmo caminho.
 - O estado fica em `%LOCALAPPDATA%\TCF Raio\estado\navegador` no Windows e em
   `~/.local/state/tcf-cloud-desktop/navegador` no Linux. Nunca distribua o estado local.
 
-## Compilar e provar
+## Compilar e conferir o resultado
+
+Use uma cópia descartável do repositório, com Git, Node.js 24, pnpm, zip e acesso à rede.
+Se o Node.js 24 estiver fora do NVM, defina `NODE24` com o caminho da pasta `bin` dessa versão.
+O [script de compilação](../scripts/build-navegador.sh) recria a pasta de fontes e substitui a saída.
+Mantenha o trabalho em andamento fora dessas pastas. Execute na raiz da cópia.
 
 ```sh
-scripts/build-navegador.sh          # gera dist/navegador (Node 24 só para compilar): extensao/ (sabor
-                                    # desktop) e tcf-raio-navegador-loja.zip (sabor loja)
-TCF_NAVEGADOR_FONTE=dist/navegador-fonte \
-TCF_PROVA_EXTENSAO=dist/navegador/extensao \
-TCF_PROVA_SERVIDOR=dist/navegador/servidor/index.js \
-  node scripts/prova-navegador.mjs  # prova de ponta a ponta num Chromium isolado
+npm ci &&
+  bash scripts/build-navegador.sh &&
+  test -s dist/navegador/extensao/manifest.json &&
+  test -s dist/navegador/servidor/index.js &&
+  test -s dist/navegador/tcf-raio-navegador-loja.zip
 ```
+
+Essas verificações confirmam a presença do manifesto da extensão desktop, do servidor e do ZIP da loja.
+Para testar a comunicação com o navegador, siga o [ensaio de conexão](#ensaio-de-conexão-da-candidata).
 
 ## Limites conhecidos
 
@@ -137,10 +151,10 @@ TCF_PROVA_SERVIDOR=dist/navegador/servidor/index.js \
 
 ## Como o `tcf.patch` é gerado
 
-No clone de trabalho do componente (histórico que parte do commit de `ORIGEM`):
+Na raiz do repositório, defina `CLONE` com o caminho do clone do componente, `BASE` com o commit de `ORIGEM` e `TOPO` com o commit final. O comando substitui `navegador/tcf.patch`. Guarde as alterações locais antes de gerar o patch.
 
 ```sh
-git -C <clone> diff --binary <commit de ORIGEM> <topo> -- . \
+git -C "${CLONE:?}" diff --binary "${BASE:?}" "${TOPO:?}" -- . \
   ':!RELATORIO-*' ':!TESTES-*' ':!custo.log' ':!.serena' > navegador/tcf.patch
 ```
 
