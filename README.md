@@ -22,18 +22,25 @@
 O **TCF Raio** liga a conversa comum do ChatGPT ao seu computador. Você pede no ChatGPT e ele organiza
 arquivos, programa, roda comandos e usa o navegador na sua máquina, com a sua permissão.
 
-## Cliente Windows 0.4.42
+## Windows
+
+[Baixar para Windows](https://tcfraio.com.br/instalar.html#windows) · [SHA-256 do instalador atual](https://tcfraio.com.br/download/TCF-Raio-Instalar.exe.sha256)
+
+Antes de abrir o arquivo, compare o SHA-256 do EXE com o publicado para a versão baixada.
+Se os valores forem diferentes, não execute o arquivo.
+
+### Cliente Windows 0.4.42 neste repositório
+
+O site pode oferecer uma versão mais recente. As instruções a seguir descrevem a 0.4.42.
 
 Confira o [código do programa](apps/agent/agent.mjs), a [janela do aplicativo](apps/agent/janela-vidro/), o [instalador](scripts/windows/instalador-exe/) e o [componente do navegador](navegador/). O código do cliente é público sob a [Elastic License 2.0](LICENSE). Os componentes de terceiros mantêm suas licenças.
 
 Depois de instalar no Windows, use a aba **Instalar o TCF Raio** no navegador em que você entrou. Se o aplicativo estiver na frente, clique em **Vincular este computador** no aplicativo. Se a aba do Chrome não avançar sozinha, clique em **Continuar neste navegador** na aba de instalação. Compare a marca nas duas janelas antes de enviar o pedido. Só permita o vínculo se a conta, o computador e os quatro dígitos coincidirem. Se começou no ChatGPT, volte à aba original de autorização para conferir o acesso aos arquivos.
 
-[Baixar para Windows](https://tcfraio.com.br/instalar.html#windows) · [SHA-256 do instalador 0.4.42](https://tcfraio.com.br/download/TCF-Raio-Instalar-0.4.42.exe.sha256)
-
 <details>
-<summary>Como conferir esta versão do Windows</summary>
+<summary>Como conferir o instalador 0.4.42</summary>
 
-O instalador não tem assinatura digital. Compare o SHA-256 do arquivo baixado com o valor abaixo. Se houver diferença, não execute o arquivo.
+O instalador 0.4.42 não tem assinatura digital. O [SHA-256 do instalador 0.4.42](https://tcfraio.com.br/download/TCF-Raio-Instalar-0.4.42.exe.sha256) vale somente para esse EXE.
 
 `5031527428b621b2c59da9ccd972a205898fe3b1e2f18751c121fbb09b0019de`
 
@@ -84,6 +91,18 @@ Os mesmos comandos também existem no site (`https://tcfraio.com.br/instalar.sh`
 <img src="docs/img/comecar.svg" alt="Como eu começo: instale, ligue o computador com seu e-mail e ligue no ChatGPT pelos Primeiros passos." width="100%">
 
 </div>
+
+## 🔌 Conectar ao ChatGPT
+
+1. Depois de vincular o computador, escolha as pastas e as permissões no TCF Raio.
+2. Se começou pelo ChatGPT, volte à aba de autorização e atualize a lista de computadores.
+   Se começou pelo site, abra o [plugin oficial TCF Raio](https://chatgpt.com/plugins/plugin_asdk_app_6b16a9c5863c8191b183d14d44c2154a) no perfil e no espaço de trabalho corretos.
+3. Confira o raio amarelo, a conta e o computador. Revise o acesso solicitado antes de autorizar.
+   Para apenas consultar arquivos, escolha **Somente leitura**.
+4. Na ficha do plugin, clique em **Testar no chat**. No aplicativo, use **Preparar teste de leitura**
+   e envie o pedido indicado no chat com o plugin oficial. Aguarde a confirmação no computador.
+
+Conceda acesso apenas às pastas necessárias. Revise as permissões do terminal e do navegador separadamente. O acesso aos arquivos funciona sem a extensão de navegador.
 
 ## 💬 O que você pode pedir
 

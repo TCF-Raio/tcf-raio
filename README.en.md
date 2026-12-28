@@ -15,11 +15,29 @@ your permission.
 It is a **remote MCP server** (Streamable HTTP, OAuth sign-in) plus a small program that runs on
 your computer. This repository contains the [Windows 0.4.42 client](apps/agent/agent.mjs), the [installer](scripts/windows/instalador-exe/) and the [browser component](navegador/). The client source is available under the [Elastic License 2.0](LICENSE). Third-party components retain their own licenses.
 
+## Windows
+
+[Download for Windows](https://tcfraio.com.br/instalar.html#windows) · [Current installer SHA-256](https://tcfraio.com.br/download/TCF-Raio-Instalar.exe.sha256)
+
+Before opening the EXE, compare its SHA-256 with the checksum published for the version you downloaded.
+If the checksums differ, do not run the file.
+
+### Windows 0.4.42 in this repository
+
+The website may offer a newer version. The following steps describe 0.4.42.
+
 After installing on Windows, use the **Instalar o TCF Raio** tab in the same browser where you signed in. If the app is in front, click **Vincular este computador** in the app. If Chrome does not advance automatically, click **Continuar neste navegador** in the installation tab. Compare the markers in both windows before sending the request. Approve only if the account, computer and four digits match. If you started in ChatGPT, return to the original authorization tab to review file access.
 
-[Download for Windows](https://tcfraio.com.br/instalar.html#windows) · [Installer SHA-256](https://tcfraio.com.br/download/TCF-Raio-Instalar-0.4.42.exe.sha256)
+<details>
+<summary>Verify the 0.4.42 installer</summary>
 
-The Windows 0.4.42 installer is unsigned. Its SHA-256 is `5031527428b621b2c59da9ccd972a205898fe3b1e2f18751c121fbb09b0019de`. If the checksum differs, do not run the file.
+The Windows 0.4.42 installer is unsigned. The [0.4.42 installer SHA-256](https://tcfraio.com.br/download/TCF-Raio-Instalar-0.4.42.exe.sha256) applies only to that EXE.
+
+`5031527428b621b2c59da9ccd972a205898fe3b1e2f18751c121fbb09b0019de`
+
+</details>
+
+## Requirements and availability
 
 - Works with **ChatGPT free or paid**, in the normal chat (not Codex, so your Codex limit stays untouched).
 - **Linux 64-bit** (Ubuntu, Debian and derivatives) and **Windows 10/11 64-bit**.
@@ -56,22 +74,17 @@ Do not use «Run as administrator». Prefer a two-click installer? Use the
 
 </details>
 
-## 🔌 Connect it to ChatGPT
+## 🔌 Connect to ChatGPT
 
-1. Install the program above and link your computer.
-2. Open [chatgpt.com/plugins](https://chatgpt.com/plugins), click **Add** and add a custom MCP server with this URL:
+1. After linking your computer, select the folders and file permissions in TCF Raio.
+2. If you started in ChatGPT, return to the authorization tab and refresh the computer list.
+   If you started on the website, open the [official TCF Raio plugin](https://chatgpt.com/plugins/plugin_asdk_app_6b16a9c5863c8191b183d14d44c2154a) in the correct browser profile and workspace.
+3. Check the yellow lightning bolt, account and computer. Review the requested access before authorizing.
+   Choose **read-only** if you only want to view files.
+4. On the plugin page, select **Testar no chat** (test in chat). In the desktop app, select **Preparar teste de leitura**
+   (prepare a read test). Send the suggested request in chat using the official plugin and wait for confirmation on your computer.
 
-```
-https://relay.tcfraio.com.br/mcp
-```
-
-3. Create the plugin, continue to TCF Raio, pick your computer and click **Authorize**.
-4. Open a chat and ask: «list the files in my Documents folder».
-
-By default TCF Raio reaches the whole computer. To limit it, open the TCF Raio settings on your
-computer and choose only some folders, read-only, with or without terminal and browser.
-
-The step-by-step guide with pictures is at [tcfraio.com.br/conectar.html](https://tcfraio.com.br/conectar.html).
+Only grant access to the folders you need. Review terminal and browser permissions separately. The browser extension is optional for file access.
 
 ## 💬 What you can ask
 
