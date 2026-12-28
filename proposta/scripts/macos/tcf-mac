@@ -1,0 +1,62 @@
+#!/bin/sh
+# Diagnóstico a pedido, sem abrir o WhatsApp, enviar Apple Events ou pedir acesso.
+if [ "$#" -ne 1 ] || [ "$1" != status ]; then echo 'Use tcf-mac status' >&2; exit 2; fi
+exec /usr/bin/osascript -l JavaScript <<'JXA'
+var app = null, acessibilidade = null, origem = null;
+var incompleto = false;
+function booleano(valor) {
+  if (valor === true || valor === 1) return true;
+  if (valor === false || valor === 0) return false;
+  return null;
+}
+try {
+  ObjC.import("AppKit");
+  // O registro pode apontar para um pacote renomeado ou fora de Aplicativos.
+  var local = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier("net.whatsapp.WhatsApp");
+  if (local === undefined) incompleto = true;
+  else if (local && !local.isNil()) {
+    if (local.path.js) origem = "registro do macOS";
+    else incompleto = true;
+  }
+} catch (_) { incompleto = true; }
+
+function procurar(pasta) {
+  var nomes = ["WhatsApp.app", "WhatsApp Beta.app"];
+  for (var i = 0; !origem && i < nomes.length; i++) {
+    try {
+      var existe = booleano($.NSFileManager.defaultManager.fileExistsAtPath(pasta + "/" + nomes[i]));
+      if (existe) origem = "nome do pacote em Aplicativos";
+      else if (existe === null) incompleto = true;
+    } catch (_) { incompleto = true; }
+  }
+}
+if (!origem) procurar("/Applications");
+if (!origem) {
+  try {
+    var casa = $.NSHomeDirectory().js;
+    if (casa) procurar(casa + "/Applications");
+    else incompleto = true;
+  } catch (_) { incompleto = true; }
+}
+if (origem) app = true;
+else if (!incompleto) app = false;
+
+try {
+  ObjC.import("ApplicationServices");
+  acessibilidade = booleano($.AXIsProcessTrusted());
+} catch (_) {}
+JSON.stringify({
+  whatsappLocalizado: app,
+  origemLocalizacao: origem,
+  acessibilidadeNesteProcesso: acessibilidade,
+  processoConsultado: "osascript",
+  acessibilidadeDoAplicativo: null,
+  loginConfirmado: null,
+  orientacao: app === null ? "Não consegui confirmar a instalação. A consulta foi incompleta." :
+    !app ? "WhatsApp não localizado no registro e nas pastas consultadas. Pode estar em outro local ou com outro nome. Confira a instalação ou use o WhatsApp Web." :
+    acessibilidade === false ? "O osascript não tem Acessibilidade. Confira o processo indicado pelo Mac em Privacidade e Segurança." :
+    acessibilidade === null ? "A consulta de Acessibilidade foi inconclusiva. Confira a janela e a conta." :
+    "Confira a janela e a conta. A localização do pacote não confirma login.",
+  aviso: "A localização é um indício. Acessibilidade mede apenas o osascript, sem confirmar permissão do aplicativo ou Automação. Login não verificado. null indica resultado inconclusivo ou não verificado. Nenhuma mensagem enviada."
+});
+JXA

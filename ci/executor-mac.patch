@@ -1,0 +1,36 @@
+--- a/apps/agent/processo-executor.mjs
++++ b/apps/agent/processo-executor.mjs
+@@ -20,7 +20,15 @@
+   // gravada neste processo é a que o agente confere depois de reiniciar.
+   if (!processos) throw new Error("Processos duráveis indisponíveis neste sistema");
+   const identidadeDe = (pid) => processIdentity(pid, processos);
+-  const membrosDe = (pgid) => groupMembers(pgid, processos);
++  const membrosDe = async (pgid) => {
++    try {
++      return await groupMembers(pgid, processos);
++    } catch (erro) {
++      if (erro?.code !== "TCF_MAC_PS_INCONCLUSIVO") throw erro;
++      // Não substituir o último grupo confirmado nem dispensar o prazo de saída.
++      return null;
++    }
++  };
+   const sinalizar = (sinal) => signalGroup(state, sinal, processos);
+   state = { ...state, pid_executor: process.pid, identidade_executor: await identidadeDe(process.pid), entrada_fechada: false };
+   await atomicJson(join(dir, "estado.json"), state);
+@@ -70,6 +78,7 @@
+   const rememberMembers = async () => {
+     const sentinel = state.membros?.find(member => member.pid === state.sentinela_pid);
+     const observed = await membrosDe(state.pgid);
++    if (observed === null) return;
+     // Uma leitura transitória de /proc não apaga a identidade durável da
+     // sentinela; sinalizar depois ainda reconfirma essa identidade no kernel.
+     state.membros = sentinel
+@@ -140,7 +149,7 @@
+     if (!reason || !grace || !groupExists(state.pgid)) await finish();
+     else if (state.sentinela_pid) {
+       const remaining = await membrosDe(state.pgid);
+-      if (remaining.every(member => member.pid === state.sentinela_pid)) await finish();
++      if (remaining !== null && remaining.every(member => member.pid === state.sentinela_pid)) await finish();
+     }
+   });
+   await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
