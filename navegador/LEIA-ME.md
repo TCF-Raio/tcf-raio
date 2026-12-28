@@ -65,6 +65,12 @@ identificador de extensão e portas próprios, para as duas coisas conviverem na
   Confira os seis dígitos exibidos no aplicativo e na extensão antes de clicar em **Sim, é o meu computador**.
   Essa conferência da extensão é separada da comparação dos quatro dígitos para vincular o computador à conta.
   A cada reconexão, o agente verifica o usuário e a sessão novamente.
+- **Acesso temporário na referência Windows 0.4.42.** Depois de confirmar manualmente
+  o pareamento, o programa pode ler e clicar em `https://chatgpt.com` por até 20 minutos
+  nas abas novas que ele mesmo abrir. Isso pode incluir conversas e o texto digitado.
+  A permissão temporária respeita bloqueios e não se estende às abas que já estavam abertas.
+  **Encerrar agora** termina essa autorização temporária. **Parar** suspende novos pedidos.
+  As permissões permanentes, inclusive **Todos os sites**, devem ser revistas separadamente.
 - **«Todos os sites» (opcional).** A extensão pede confirmação em dois passos.
   Essa escolha só vale para sites da internet e preserva as recusas anteriores.
   Endereços deste computador e da rede interna continuam exigindo permissão.

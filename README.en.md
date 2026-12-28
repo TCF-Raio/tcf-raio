@@ -39,9 +39,7 @@ The Windows 0.4.42 installer is unsigned. The [0.4.42 installer SHA-256](https:/
 
 ## Requirements and availability
 
-- Works with **ChatGPT free or paid**, in the normal chat (not Codex, so your Codex limit stays untouched).
-- **Linux 64-bit** (Ubuntu, Debian and derivatives) and **Windows 10/11 64-bit**.
-- Free to start, no credit card: 20,000 actions in the first month.
+The installation scripts support **Linux amd64** (Ubuntu, Debian and derivatives) and **Windows 10/11 x64**.
 
 ## ⚡ Install
 
@@ -84,7 +82,7 @@ Do not use «Run as administrator». Prefer a two-click installer? Use the
 4. On the plugin page, select **Testar no chat** (test in chat). In the desktop app, select **Preparar teste de leitura**
    (prepare a read test). Send the suggested request in chat using the official plugin and wait for confirmation on your computer.
 
-Only grant access to the folders you need. Review terminal and browser permissions separately. The browser extension is optional for file access.
+Grant access only to the folders you need. File access works without the extension. To use the browser, check that your connection includes the browser tool and that the extension is connected to the desktop app.
 
 ## 💬 What you can ask
 
@@ -101,12 +99,12 @@ comes back, TCF Raio reconnects by itself.
 ## 🛡️ You stay in control
 
 - The program runs only with your user's permissions and refuses administrator windows.
-- You choose what ChatGPT can do (folders, read-only, terminal, browser) in the Settings window.
-- The browser only acts on tabs in the «⚡ TCF Raio» group, asks for a 6-digit code the first time
-  and for your permission on each new site.
+- **Files.** In this revision, limiting access to specific folders or choosing **read-only** disables the terminal. Browser access has its own setting. Chrome can still save downloads.
+- **Browser.** Check the tabs in the «⚡ TCF Raio» group and your saved site permissions. On Windows, if the extension asks you to confirm six digits, check that they match the desktop app.
+- **Temporary access in version 0.4.42.** After you manually confirm the extension pairing, TCF Raio can read and click on `https://chatgpt.com` in new tabs it opens for up to 20 minutes without a second prompt. This can include conversations and what you type. **Encerrar agora** ends this temporary access. Review **Todos os sites** (all sites) separately in the [browser guide](navegador/LEIA-ME.md).
 - When it edits or replaces a file up to 5 MB, the previous version is kept on your computer. A
   file deleted by a command does not come back: keep backups or use read-only mode.
-- **Revoke device** on the website panel cuts that computer's access immediately.
+- Choose **Parar** in the extension to stop new browser requests. Use **Revoke device** in the website dashboard to revoke computer access. Actions already sent may still take effect.
 - Found a vulnerability? See [SECURITY.md](SECURITY.md).
 
 ## 📦 What is in here
@@ -143,9 +141,9 @@ copies of your files). Remove the Chrome extension at `chrome://extensions` › 
 
 ## ❓ FAQ
 
-**Does it work with free ChatGPT?** Yes, free or paid. It works in the regular ChatGPT chat, not in Codex.
+**Can I use the plugin with my account?** Open the plugin in your chosen account and workspace to check availability and the tools you can use. ChatGPT limits depend on your account.
 
-**How much does it cost?** Free to start, no credit card: 20,000 actions in the first month. Plans at [tcfraio.com.br](https://tcfraio.com.br).
+**How much does it cost?** Check [current plans](https://tcfraio.com.br) and review the allowance in your account dashboard.
 
 **Does it work on Mac?** A [test version for Mac](https://tcfraio.com.br/instalar.html#mac) is available for macOS 12 and later.
 
