@@ -75,17 +75,36 @@ function pacote(t) {
   return {raiz,rodar}
 }
 
+function validarDiagnostico(d) {
+  const leituras=[d.whatsappLocalizado,d.acessibilidadeNesteProcesso]
+  assert.ok(leituras.every(v => v===true || v===false || v===null))
+  const conclusivas=leituras.filter(v => typeof v==='boolean').length
+  assert.ok(conclusivas>0,'As duas consultas nativas foram inconclusivas')
+  assert.equal(d.processoConsultado,'osascript')
+  assert.equal(d.acessibilidadeDoAplicativo,null)
+  assert.equal(d.loginConfirmado,null)
+  assert.equal(typeof d.orientacao,'string')
+  assert.ok(d.orientacao.length>0)
+  return conclusivas
+}
+
+test('a prova recusa duas respostas inconclusivas ou inferência de login e permissão', () => {
+  const parcial={whatsappLocalizado:null,acessibilidadeNesteProcesso:false,
+    processoConsultado:'osascript',acessibilidadeDoAplicativo:null,loginConfirmado:null,
+    orientacao:'Confira o acesso.'}
+  assert.equal(validarDiagnostico(parcial),1)
+  assert.throws(()=>validarDiagnostico({...parcial,acessibilidadeNesteProcesso:null}),/inconclusivas/)
+  assert.throws(()=>validarDiagnostico({...parcial,loginConfirmado:true}),assert.AssertionError)
+  assert.throws(()=>validarDiagnostico({...parcial,acessibilidadeDoAplicativo:true}),assert.AssertionError)
+})
+
 test('atalho real do pacote executa JXA somente para diagnóstico', {skip:local,timeout:25000}, t => {
   const {rodar} = pacote(t)
   const ret = rodar('tcf-mac status')
   assert.ifError(ret.error)
   assert.equal(ret.status,0,ret.stderr)
-  const d = JSON.parse(ret.stdout)
-  for (const k of ['whatsappLocalizado','acessibilidadeNesteProcesso']) {
-    assert.ok([true,false,null].includes(d[k]),k)
-  }
-  assert.equal(typeof d.orientacao,'string')
-  assert.ok(d.orientacao.length>0)
+  const total=validarDiagnostico(JSON.parse(ret.stdout))
+  t.diagnostic(total+' de 2 consultas nativas conclusivas. Nenhum aplicativo aberto.')
   assert.equal(rodar('tcf-mac abrir').status,2)
 })
 
@@ -105,6 +124,7 @@ test('Bash, pacote e XLSX preservam o original e recusam sobrescrita', {timeout:
   const {celulas} = JSON.parse(ler.stdout)
   assert.equal(celulas.B2,8)
   assert.equal(celulas.D2.formula,'B2*C2')
+  assert.equal(celulas.D2.cache,null)
   for(const alvo of [b,a]) {
     const tentativa = rodar(editar,[a,alvo],JSON.stringify({B2:9}))
     assert.equal(tentativa.status,1)
